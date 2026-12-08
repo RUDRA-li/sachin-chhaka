@@ -7,9 +7,13 @@
 
 const $ = (id) => document.getElementById(id);
 
-let lastLogCount = 0;
 let previewMessages = [];
 let polling = false;
+let initialized = false;
+let refreshInProgress = false;
+let pollTimer = null;
+let lastLogSignature = "";
+let logsHidden = false;
 
 
 /* ==========================================
@@ -62,7 +66,6 @@ function notify(element, message, success = true) {
 ========================================== */
 
 $("loginBtn").addEventListener("click", async () => {
-
     const sessionid = $("sessionId").value.trim();
 
     if (!sessionid) {
@@ -71,35 +74,24 @@ $("loginBtn").addEventListener("click", async () => {
     }
 
     const button = $("loginBtn");
-
     button.disabled = true;
     button.textContent = "CONNECTING...";
 
     try {
-        const result = await api("/api/login", {
-            sessionid
-        });
+        const result = await api("/api/login", { sessionid });
 
-        notify(
-            $("loginStatus"),
-            "Connected as @" + result.account
-        );
+        notify($("loginStatus"), "Connected as @" + result.account);
 
         $("sessionId").value = "";
 
         await refreshState();
 
     } catch (error) {
-        notify(
-            $("loginStatus"),
-            error.message,
-            false
-        );
+        notify($("loginStatus"), error.message, false);
     } finally {
         button.disabled = false;
         button.textContent = "➜ LOGIN";
     }
-
 });
 
 
@@ -108,79 +100,53 @@ $("loginBtn").addEventListener("click", async () => {
 ========================================== */
 
 $("logoutBtn").addEventListener("click", async () => {
-
     if (!confirm("Disconnect Instagram?")) return;
 
     try {
         await api("/api/logout", {});
 
-        notify(
-            $("loginStatus"),
-            "Instagram disconnected."
-        );
+        notify($("loginStatus"), "Instagram disconnected.");
 
         await refreshState();
 
     } catch (error) {
-        notify(
-            $("loginStatus"),
-            error.message,
-            false
-        );
+        notify($("loginStatus"), error.message, false);
     }
-
 });
 
 
 /* ==========================================
-   SAVE GROUP SETTINGS
+   GROUP SETTINGS
 ========================================== */
 
 function getGroupSettings() {
-
     return {
         thread_id: $("threadId").value.trim(),
-
         locked_name: $("lockedName").value.trim(),
-
         interval: Number($("interval").value)
     };
-
 }
 
 
 $("saveConfigBtn").addEventListener("click", async () => {
-
     const button = $("saveConfigBtn");
 
     button.disabled = true;
     button.textContent = "SAVING...";
 
     try {
+        await api("/api/config", getGroupSettings());
 
-        const result = await api(
-            "/api/config",
-            getGroupSettings()
-        );
-
-        notify(
-            $("loginStatus"),
-            "Group settings saved."
-        );
+        notify($("loginStatus"), "Group settings saved.");
 
         button.textContent = "SAVED ✓";
 
     } catch (error) {
-
         alert(error.message);
         button.textContent = "SAVE GROUP SETTINGS";
-
     } finally {
-
         button.disabled = false;
-
     }
-
 });
 
 
@@ -189,74 +155,48 @@ $("saveConfigBtn").addEventListener("click", async () => {
 ========================================== */
 
 function getMessages() {
-
     return $("messages").value
         .split(/\r?\n/)
         .map(message => message.trim())
         .filter(Boolean);
-
 }
 
 
 function updatePreview() {
-
     const messages = getMessages();
 
-    const preview = $("messagePreview");
-
-    if (!messages.length) {
-
-        preview.textContent = "Enter messages to preview.";
-
-        return;
-
-    }
-
-    preview.textContent = messages
-        .map((message, index) => {
-            return `${index + 1}. ${message}`;
-        })
-        .join("\n");
-
+    $("messagePreview").textContent = messages.length
+        ? messages.map((message, index) =>
+            `${index + 1}. ${message}`
+        ).join("\n")
+        : "Enter messages to preview.";
 }
 
 
-$("messages").addEventListener(
-    "input",
-    updatePreview
-);
+$("messages").addEventListener("input", updatePreview);
 
 
 /* ==========================================
-   SAVE MESSAGE PLANNER
+   MESSAGE PLANNER SETTINGS
 ========================================== */
 
 function getPlannerSettings() {
-
     return {
-
         messages: $("messages").value,
-
         message_type: $("messageType").value,
-
         min_delay: Number($("minDelay").value),
-
         max_delay: Number($("maxDelay").value)
-
     };
-
 }
 
 
 $("savePlannerBtn").addEventListener("click", async () => {
-
     const button = $("savePlannerBtn");
 
     button.disabled = true;
     button.textContent = "SAVING...";
 
     try {
-
         const result = await api(
             "/api/planner",
             getPlannerSettings()
@@ -270,23 +210,14 @@ $("savePlannerBtn").addEventListener("click", async () => {
         button.textContent = "SAVED ✓";
 
     } catch (error) {
-
-        notify(
-            $("plannerStatus"),
-            error.message,
-            false
-        );
-
+        notify($("plannerStatus"), error.message, false);
     } finally {
-
         button.disabled = false;
 
         setTimeout(() => {
             button.textContent = "SAVE SETTINGS";
         }, 1500);
-
     }
-
 });
 
 
@@ -295,14 +226,12 @@ $("savePlannerBtn").addEventListener("click", async () => {
 ========================================== */
 
 $("previewBtn").addEventListener("click", async () => {
-
     const button = $("previewBtn");
 
     button.disabled = true;
     button.textContent = "PREPARING...";
 
     try {
-
         const result = await api(
             "/api/planner/preview",
             {
@@ -314,11 +243,9 @@ $("previewBtn").addEventListener("click", async () => {
         previewMessages = result.messages;
 
         $("messagePreview").textContent =
-            previewMessages
-                .map((message, index) => {
-                    return `${index + 1}. ${message}`;
-                })
-                .join("\n");
+            previewMessages.map((message, index) =>
+                `${index + 1}. ${message}`
+            ).join("\n");
 
         notify(
             $("plannerStatus"),
@@ -326,20 +253,11 @@ $("previewBtn").addEventListener("click", async () => {
         );
 
     } catch (error) {
-
-        notify(
-            $("plannerStatus"),
-            error.message,
-            false
-        );
-
+        notify($("plannerStatus"), error.message, false);
     } finally {
-
         button.disabled = false;
         button.textContent = "PREVIEW";
-
     }
-
 });
 
 
@@ -348,28 +266,17 @@ $("previewBtn").addEventListener("click", async () => {
 ========================================== */
 
 $("copyBtn").addEventListener("click", async () => {
-
     const messages = previewMessages.length
         ? previewMessages
         : getMessages();
 
     if (!messages.length) {
-
-        notify(
-            $("plannerStatus"),
-            "No messages available.",
-            false
-        );
-
+        notify($("plannerStatus"), "No messages available.", false);
         return;
-
     }
 
     try {
-
-        await navigator.clipboard.writeText(
-            messages.join("\n")
-        );
+        await navigator.clipboard.writeText(messages.join("\n"));
 
         notify(
             $("plannerStatus"),
@@ -377,15 +284,12 @@ $("copyBtn").addEventListener("click", async () => {
         );
 
     } catch {
-
         notify(
             $("plannerStatus"),
             "Clipboard permission denied.",
             false
         );
-
     }
-
 });
 
 
@@ -394,37 +298,24 @@ $("copyBtn").addEventListener("click", async () => {
 ========================================== */
 
 $("startBtn").addEventListener("click", async () => {
-
     const button = $("startBtn");
 
     button.disabled = true;
     button.textContent = "STARTING...";
 
     try {
+        await api("/api/start", getGroupSettings());
 
-        await api(
-            "/api/start",
-            getGroupSettings()
-        );
-
-        notify(
-            $("loginStatus"),
-            "Group monitor started."
-        );
+        notify($("loginStatus"), "Group monitor started.");
 
         await refreshState();
 
     } catch (error) {
-
         alert(error.message);
-
     } finally {
-
         button.disabled = false;
         button.textContent = "▶ START MONITOR";
-
     }
-
 });
 
 
@@ -433,55 +324,40 @@ $("startBtn").addEventListener("click", async () => {
 ========================================== */
 
 $("stopBtn").addEventListener("click", async () => {
-
     const button = $("stopBtn");
 
     button.disabled = true;
 
     try {
-
         await api("/api/stop", {});
 
-        notify(
-            $("loginStatus"),
-            "Stop requested."
-        );
+        notify($("loginStatus"), "Stop requested.");
 
         await refreshState();
 
     } catch (error) {
-
         alert(error.message);
-
     } finally {
-
         button.disabled = false;
-
     }
-
 });
 
 
 /* ==========================================
-   DISPLAY LIVE LOGS
+   LIVE LOGS
 ========================================== */
 
 function renderLogs(logs) {
-
     const container = $("liveLogs");
 
     if (!logs || !logs.length) {
-
         container.textContent = "Waiting for activity...";
-
         return;
-
     }
 
     container.replaceChildren();
 
     logs.forEach(log => {
-
         const entry = document.createElement("div");
 
         entry.className =
@@ -491,25 +367,45 @@ function renderLogs(logs) {
             `[${log.time}] [${log.level}] ${log.message}`;
 
         container.appendChild(entry);
-
     });
 
     container.scrollTop = container.scrollHeight;
-
 }
 
 
+$("clearLogsBtn").addEventListener("click", () => {
+    logsHidden = true;
+    $("liveLogs").textContent = "Logs hidden from this display.";
+});
+
+
 /* ==========================================
-   CLEAR DISPLAYED LOGS
+   RESTORE DASHBOARD SETTINGS
 ========================================== */
 
-$("clearLogsBtn").addEventListener("click", () => {
+function restoreSettings(result) {
+    if (initialized) return;
 
-    $("liveLogs").textContent = "Logs hidden from this display.";
+    $("threadId").value = result.thread_id || "";
+    $("lockedName").value = result.locked_name || "";
+    $("interval").value = result.interval || 15;
 
-    lastLogCount = 0;
+    if (result.planner) {
+        $("messages").value = result.planner.messages || "";
 
-});
+        $("messageType").value =
+            result.planner.message_type || "random";
+
+        $("minDelay").value =
+            result.planner.min_delay ?? 6;
+
+        $("maxDelay").value =
+            result.planner.max_delay ?? 7;
+    }
+
+    initialized = true;
+    updatePreview();
+}
 
 
 /* ==========================================
@@ -517,9 +413,11 @@ $("clearLogsBtn").addEventListener("click", () => {
 ========================================== */
 
 async function refreshState() {
+    if (refreshInProgress) return;
+
+    refreshInProgress = true;
 
     try {
-
         const result = await api("/api/state");
 
         $("monitorStatus").textContent =
@@ -529,77 +427,42 @@ async function refreshState() {
             result.running ? "#00e6ad" : "#ff5375";
 
         $("accountStatus").textContent =
-            result.connected
-                ? result.account
-                : "Not connected";
+            result.connected ? result.account : "Not connected";
 
         $("currentName").textContent =
             result.current_name || "—";
 
         if (result.connected) {
-
             notify(
                 $("loginStatus"),
                 "Connected as @" + result.account
             );
-
         } else {
-
             notify(
                 $("loginStatus"),
                 "Not connected.",
                 false
             );
-
         }
 
-        // Restore settings on initial load.
-        if (!polling) {
+        // Load settings only once.
+        restoreSettings(result);
 
-            $("threadId").value =
-                result.thread_id || "";
+        // Detect new logs even when the log count stays at 150.
+        const logs = result.logs || [];
+        const signature = JSON.stringify(logs);
 
-            $("lockedName").value =
-                result.locked_name || "";
-
-            $("interval").value =
-                result.interval || 15;
-
-            if (result.planner) {
-
-                $("messages").value =
-                    result.planner.messages || "";
-
-                $("messageType").value =
-                    result.planner.message_type || "random";
-
-                $("minDelay").value =
-                    result.planner.min_delay || 6;
-
-                $("maxDelay").value =
-                    result.planner.max_delay || 7;
-
-                updatePreview();
-
-            }
-
-        }
-
-        // Only refresh logs when new entries appear.
-        if (result.logs && result.logs.length !== lastLogCount) {
-
-            renderLogs(result.logs);
-
-            lastLogCount = result.logs.length;
-
+        if (signature !== lastLogSignature) {
+            lastLogSignature = signature;
+            logsHidden = false;
+            renderLogs(logs);
         }
 
     } catch (error) {
-
         console.error("Dashboard refresh:", error.message);
-
+    } finally {
+        refreshInProgress = false;
     }
-
 }
 
 
@@ -608,30 +471,45 @@ async function refreshState() {
 ========================================== */
 
 async function startPolling() {
-
     if (polling) return;
 
     polling = true;
 
     await refreshState();
 
-    setInterval(refreshState, 2500);
+    function scheduleNextRefresh() {
+        if (!polling) return;
 
+        pollTimer = setTimeout(async () => {
+            await refreshState();
+            scheduleNextRefresh();
+        }, 2500);
+    }
+
+    scheduleNextRefresh();
 }
 
 
 /* ==========================================
-   INITIALIZE DASHBOARD
+   INITIALIZE
 ========================================== */
 
 document.addEventListener("DOMContentLoaded", () => {
-
     startPolling();
-
     updatePreview();
 
-    console.log(
-        "INSTA BOT dashboard initialized."
-    );
+    console.log("INSTA BOT dashboard initialized.");
+});
 
+
+/* ==========================================
+   STOP POLLING WHEN LEAVING
+========================================== */
+
+window.addEventListener("pagehide", () => {
+    polling = false;
+
+    if (pollTimer) {
+        clearTimeout(pollTimer);
+    }
 });
