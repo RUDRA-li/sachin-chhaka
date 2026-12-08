@@ -1,88 +1,72 @@
 
 # INSTA BOT
 
-Instagram Group Dashboard built with Python, Flask and Instagrapi.
+Instagram dashboard built with Python Flask.
 
 ## Features
 
-- Dark-themed dashboard
-- Instagram integration foundation using Instagrapi
-- Group configuration interface
-- Message preview and planner
-- Live dashboard logs
-- Start / Stop monitor controls
+- Session ID login interface
+- Instagram account connection status
+- Logout functionality
+- Dashboard live logs
+- Start and Stop dashboard monitor
 - Render deployment support
 
 ## Project Structure
 
 ```text
 INSTA-BOT/
-│
 ├── app.py
 ├── requirements.txt
 ├── render.yaml
 ├── README.md
-│
 ├── templates/
 │   └── index.html
-│
 └── static/
     ├── style.css
     └── app.js
 ```
 
-## Installation
+## Run Locally
 
-Clone the repository:
-
-```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
-cd INSTA-BOT
-```
-
-Install dependencies:
+### 1. Install Python dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Run locally:
+### 2. Set SECRET_KEY
+
+Windows PowerShell:
+
+```powershell
+$env:SECRET_KEY="your-long-random-secret"
+```
+
+### 3. Start the application
 
 ```bash
 python app.py
 ```
 
-Open:
+### 4. Open the dashboard
 
 ```text
 http://127.0.0.1:5000
 ```
 
-## Render Deployment
+## Deploy on Render
 
-1. Upload the project to GitHub.
+1. Upload the project to a private GitHub repository.
 2. Open Render.
-3. Select New Web Service.
+3. Create a new Web Service.
 4. Connect your GitHub repository.
-5. Render will use render.yaml.
+5. Render will read `render.yaml`.
 6. Deploy the application.
 
-## Requirements
+## Important
 
-- Python 3.11
-- Flask
-- Gunicorn
-- Instagrapi
-
-## Security
-
-- Never publish Instagram session tokens.
-- Store credentials in environment variables.
-- Do not commit credentials to GitHub.
-- Use Instagram integrations in accordance with platform rules.
-
-## Project Status
-
-Dashboard frontend and Flask server are implemented.
-
-Instagram authentication, group monitoring and backend message functionality require separate implementation.
+- Keep your Instagram Session ID private.
+- Use HTTPS when accessing the deployed dashboard.
+- Login sessions are stored in memory and reset when the server restarts.
+- The Start/Stop controls currently operate the dashboard monitor, not Instagram group messaging.
