@@ -1,567 +1,236 @@
-/*
- * GROUP LOCKER - Fixed Frontend JavaScript
- * Location: static/app.js
- */
 
-(() => {
-  "use strict";
+document.addEventListener("DOMContentLoaded", () => {
+    const $ = (id) => document.getElementById(id);
 
-  const API = {
-    login: "/api/login",
-    logout: "/api/logout",
-    config: "/api/config",
-    start: "/api/start",
-    stop: "/api/stop",
-    state: "/api/state"
-  };
+    const logs = $("logs");
+    const status = $("status");
+    let monitorRunning = false;
 
-  const $ = (...ids) => {
-    for (const id of ids) {
-      const el = document.getElementById(id);
-      if (el) return el;
+    function addLog(message, type = "INFO") {
+        const time = new Date().toLocaleTimeString();
+
+        const line = document.createElement("div");
+        line.textContent = `[${time}] [${type}] ${message}`;
+
+        logs.appendChild(line);
+        logs.scrollTop = logs.scrollHeight;
     }
-    return null;
-  };
 
-  const normalize = value =>
-    String(value || "").trim().toLowerCase();
+    function getGroups() {
+        return $("messageThreads").value
+            .split(/[\n,]+/)
+            .map(x => x.trim())
+            .filter(Boolean);
+    }
 
-  function findInput(ids, words) {
-    const direct = $(...ids);
-    if (direct) return direct;
+    function getMessages() {
+        return $("messageList").value
+            .split("\n")
+            .map(x => x.trim())
+            .filter(Boolean);
+    }
 
-    return [...document.querySelectorAll("input, textarea, select")]
-      .find(el => {
-        const labels = el.labels
-          ? [...el.labels].map(x => x.textContent).join(" ")
-          : "";
+    function updatePreview() {
+        const groups = getGroups();
+        const messages = getMessages();
 
-        const text = normalize(
-          `${el.id} ${el.name} ${el.placeholder} ${labels} ${el.getAttribute("aria-label") || ""}`
+        const min = Number($("minDelay").value);
+        const max = Number($("maxDelay").value);
+
+        if (!groups.length || !messages.length) {
+            $("queueSummary").textContent =
+                "Enter group IDs and messages to preview.";
+            return;
+        }
+
+        let output = "";
+
+        output += `Groups: ${groups.length}\n`;
+        output += `Messages: ${messages.length}\n`;
+        output += `Delay range: ${min}-${max} seconds\n\n`;
+
+        groups.forEach((group, index) => {
+            output += `GROUP ${index + 1}\n`;
+            output += `Thread ID: ${group}\n`;
+
+            messages.forEach((message, i) => {
+                output += `Message ${i + 1}: ${message}\n`;
+            });
+
+            output += "\n";
+        });
+
+        $("queueSummary").textContent = output;
+
+        addLog(
+            `Preview updated: ${groups.length} groups, ${messages.length} messages`
         );
-
-        return words.some(word => text.includes(normalize(word)));
-      }) || null;
-  }
-
-  const sessionInput = () => findInput(
-    ["sessionid", "sessionId", "session_id", "sessionToken"],
-    ["session token", "session id"]
-  );
-
-  const threadInput = () => findInput(
-    ["thread_id", "threadId", "groupThreadId", "group_thread_id"],
-    ["group thread id", "thread id"]
-  );
-
-  const nameInput = () => findInput(
-    ["locked_name", "lockedName", "groupName", "lockedGroupName"],
-    ["locked group name"]
-  );
-
-  const intervalInput = () => findInput(
-    ["interval", "checkInterval", "check_interval"],
-    ["check interval"]
-  );
-
-  function findButton(ids, keywords) {
-    const direct = $(...ids);
-    if (direct) return direct;
-
-    return [...document.querySelectorAll("button, input[type=button], input[type=submit]")]
-      .find(el => keywords.some(word =>
-        normalize(el.textContent || el.value).includes(normalize(word))
-      )) || null;
-  }
-
-  const loginButton = () =>
-    findButton(["loginBtn", "loginButton", "btnLogin"], ["login"]);
-
-  const logoutButton = () =>
-    findButton(["logoutBtn", "logoutButton", "btnLogout"], ["logout"]);
-
-  const startButton = () =>
-    findButton(["startBtn", "startButton", "btnStart"], ["start locker"]);
-
-  const stopButton = () =>
-    findButton(["stopBtn", "stopButton", "btnStop"], ["stop"]);
-
-  function message(text, error = false) {
-    const el = $("message", "errorMessage", "loginError", "appMessage");
-
-    if (el) {
-      el.textContent = text;
-      el.hidden = !text;
-      el.style.color = error ? "#ff6b81" : "#34d399";
-    } else {
-      alert(text);
-    }
-  }
-
-  async function api(url, method = "GET", body) {
-    const options = {
-      method,
-      headers: { Accept: "application/json" },
-      cache: "no-store"
-    };
-
-    if (body !== undefined) {
-      options.headers["Content-Type"] = "application/json";
-      options.body = JSON.stringify(body);
     }
 
-    const response = await fetch(url, options);
-    const raw = await response.text();
-
-    let data;
-
-    try {
-      data = raw ? JSON.parse(raw) : {};
-    } catch {
-      throw new Error(
-        `Invalid server response (${response.status}): ${raw.slice(0, 200)}`
-      );
-    }
-
-    if (!response.ok || data.ok === false) {
-      throw new Error(data.error || `Request failed: ${response.status}`);
-    }
-
-    return data;
-  }
-
-  function setBusy(button, busy, text) {
-    if (!button) return;
-
-    if (busy) {
-      if (!button.dataset.oldText) {
-        button.dataset.oldText = button.textContent;
-      }
-      button.disabled = true;
-      button.textContent = text;
-    } else {
-      button.disabled = false;
-      if (button.dataset.oldText) {
-        button.textContent = button.dataset.oldText;
-        delete button.dataset.oldText;
-      }
-    }
-  }
-
-  // USER CONFIGURATION
-
-  function getConfig() {
-    const thread_id = (threadInput()?.value || "").trim();
-    const locked_name = (nameInput()?.value || "").trim();
-
-    const raw = Number.parseInt(
-      intervalInput()?.value || "15", 10
-    );
-
-    if (!thread_id) {
-      throw new Error("Please enter Group Thread ID.");
-    }
-
-    if (!/^\d+$/.test(thread_id)) {
-      throw new Error("Thread ID must contain digits only.");
-    }
-
-    if (!locked_name) {
-      throw new Error("Please enter Locked Group Name.");
-    }
-
-    if (!Number.isFinite(raw) || raw < 1 || raw > 300) {
-      throw new Error("Interval must be between 1 and 300 seconds.");
-    }
-
-    return {
-      thread_id,
-      locked_name,
-      interval: raw
-    };
-  }
-
-  async function saveConfig() {
-    const config = getConfig();
-
-    await api(API.config, "POST", config);
-
-    message("Configuration saved successfully.");
-    return config;
-  }
-
-  // INSTAGRAM LOGIN
-
-  async function login() {
-    const button = loginButton();
-    const sessionid = (sessionInput()?.value || "").trim();
-
-    if (!sessionid) {
-      message("Please enter your Instagram session ID.", true);
-      return;
-    }
-
-    setBusy(button, true, "CONNECTING...");
-
-    try {
-      const result = await api(API.login, "POST", {
-        sessionid
-      });
-
-      // The server retains the authenticated client.
-      // The browser input is cleared to protect the session secret.
-      if (sessionInput()) {
-        sessionInput().value = "";
-      }
-
-      message(
-        "Instagram connected as @" +
-        (result.account || "Connected")
-      );
-
-      await refreshState();
-
-    } catch (error) {
-      message("Login failed: " + error.message, true);
-    } finally {
-      setBusy(button, false);
-    }
-  }
-
-  // LOGOUT
-
-  async function logout() {
-    const button = logoutButton();
-
-    setBusy(button, true, "LOGGING OUT...");
-
-    try {
-      await api(API.logout, "POST", {});
-      message("Instagram disconnected.");
-      await refreshState();
-
-    } catch (error) {
-      message("Logout failed: " + error.message, true);
-    } finally {
-      setBusy(button, false);
-    }
-  }
-
-  // START LOCKER
-
-  async function startLocker() {
-    const button = startButton();
-
-    setBusy(button, true, "STARTING...");
-
-    try {
-      const config = await saveConfig();
-
-      const result = await api(API.start, "POST", config);
-
-      message(result.message || "Group Locker started.");
-
-      await refreshState();
-
-    } catch (error) {
-      message("Start error: " + error.message, true);
-      await refreshState().catch(() => {});
-    } finally {
-      setBusy(button, false);
-    }
-  }
-
-  // STOP LOCKER
-
-  async function stopLocker() {
-    const button = stopButton();
-
-    setBusy(button, true, "STOPPING...");
-
-    try {
-      const result = await api(API.stop, "POST", {});
-
-      message(result.message || "Group Locker stopped.");
-
-      await refreshState();
-
-    } catch (error) {
-      message("Stop error: " + error.message, true);
-    } finally {
-      setBusy(button, false);
-    }
-  }
-
-  // LIVE LOGS
-
-  function renderLogs(logs) {
-    const box = $(
-      "logs",
-      "liveLogs",
-      "live-logs",
-      "logBox",
-      "logContainer",
-      "activityLogs"
-    );
-
-    if (!box || !Array.isArray(logs)) return;
-
-    const signature = JSON.stringify(logs);
-
-    if (box.dataset.signature === signature) return;
-
-    box.dataset.signature = signature;
-    box.replaceChildren();
-
-    logs.slice(-100).forEach(entry => {
-      const line = document.createElement("div");
-
-      const time = document.createElement("span");
-      time.textContent = `[${entry.time || "--:--:--"}] `;
-
-      const level = document.createElement("strong");
-      level.textContent = `${entry.level || "INFO"}: `;
-
-      const content = document.createElement("span");
-      content.textContent = entry.message || "";
-
-      line.append(time, level, content);
-      box.appendChild(line);
+    // Message preview
+    $("previewQueue").addEventListener("click", () => {
+        updatePreview();
+        $("plannerMsg").textContent =
+            "Message preview updated successfully.";
     });
 
-    box.scrollTop = box.scrollHeight;
-  }
+    // Copy queue
+    $("copyQueue").addEventListener("click", async () => {
+        const content = $("queueSummary").textContent;
 
-  // DASHBOARD STATUS
+        if (!getGroups().length || !getMessages().length) {
+            $("plannerMsg").textContent =
+                "Enter groups and messages first.";
+            return;
+        }
 
-  let firstStateLoaded = false;
+        try {
+            await navigator.clipboard.writeText(content);
 
-  async function refreshState() {
-    const state = await api(API.state);
+            $("plannerMsg").textContent =
+                "Queue copied successfully.";
 
-    const connected = Boolean(state.connected);
-    const running = Boolean(state.running);
+            addLog("Message queue copied to clipboard", "SUCCESS");
+        } catch (error) {
+            $("plannerMsg").textContent =
+                "Clipboard access unavailable. Copy the preview manually.";
 
-    const status = $(
-      "loginStatus",
-      "connectionStatus",
-      "status",
-      "statusValue",
-      "botStatus"
-    );
+            addLog("Clipboard access unavailable", "WARNING");
+        }
+    });
 
-    const account = $(
-      "account",
-      "accountName",
-      "username",
-      "accountStatus"
-    );
+    // Save planner settings locally
+    $("savePlanner").addEventListener("click", () => {
+        const settings = {
+            threads: $("messageThreads").value,
+            messages: $("messageList").value,
+            minDelay: $("minDelay").value,
+            maxDelay: $("maxDelay").value
+        };
 
-    const currentName = $(
-      "currentName",
-      "currentGroupName",
-      "current_group_name"
-    );
+        try {
+            localStorage.setItem(
+                "instabot_planner",
+                JSON.stringify(settings)
+            );
 
-    if (status) {
-      status.textContent = !connected
-        ? "OFF"
-        : running
-          ? "RUNNING"
-          : "READY";
-    }
+            $("plannerMsg").textContent =
+                "Planner settings saved in this browser.";
 
-    if (account) {
-      account.textContent = state.account || "—";
-    }
+            addLog("Planner settings saved", "SUCCESS");
+        } catch (error) {
+            $("plannerMsg").textContent =
+                "Could not save planner settings.";
+        }
+    });
 
-    if (currentName) {
-      currentName.textContent = state.current_name || "—";
-    }
-
-    const start = startButton();
-    const stop = stopButton();
-
-    if (start && !start.dataset.oldText) {
-      start.disabled = !connected || running;
-    }
-
-    if (stop && !stop.dataset.oldText) {
-      stop.disabled = !running;
-    }
-
-    // IMPORTANT:
-    // Only load saved configuration on the first state request.
-    // Never overwrite fields during automatic refresh.
-
-    if (!firstStateLoaded) {
-      if (threadInput() && state.thread_id != null) {
-        threadInput().value = state.thread_id;
-      }
-
-      if (nameInput() && state.locked_name != null) {
-        nameInput().value = state.locked_name;
-      }
-
-      if (intervalInput() && state.interval != null) {
-        intervalInput().value = state.interval;
-      }
-      if ($("messageThreads")) $("messageThreads").value = state.message_threads || "";
-      if ($("messageList")) $("messageList").value = state.messages || "";
-      if ($("minDelay")) $("minDelay").value = state.min_delay ?? 15;
-      if ($("maxDelay")) $("maxDelay").value = state.max_delay ?? 30;
-
-      firstStateLoaded = true;
-    }
-
-    renderLogs(state.logs || []);
-
-    return state;
-  }
-
-  // BUTTON EVENTS
-
-  document.addEventListener("click", event => {
-    const button = event.target.closest(
-      "button, input[type=button], input[type=submit]"
-    );
-
-    if (!button) return;
-
-    const label = normalize(button.textContent || button.value);
-
-    if (button === loginButton() || label === "login") {
-      event.preventDefault();
-      login();
-
-    } else if (button === logoutButton() || label === "logout") {
-      event.preventDefault();
-      logout();
-
-    } else if (
-      button === startButton() ||
-      label.includes("start locker")
-    ) {
-      event.preventDefault();
-      startLocker();
-
-    } else if (button === stopButton() || label === "stop") {
-      event.preventDefault();
-      stopLocker();
-
-    } else if (label.includes("save config")) {
-      event.preventDefault();
-      saveConfig().catch(error => message(error.message, true));
-    }
-  });
-
-  // INITIALIZATION
-
-  async function initialize() {
+    // Restore saved settings
     try {
-      await refreshState();
+        const saved = localStorage.getItem("instabot_planner");
+
+        if (saved) {
+            const settings = JSON.parse(saved);
+
+            $("messageThreads").value = settings.threads || "";
+            $("messageList").value = settings.messages || "";
+            $("minDelay").value = settings.minDelay || 15;
+            $("maxDelay").value = settings.maxDelay || 30;
+
+            addLog("Saved planner settings restored");
+            updatePreview();
+        }
     } catch (error) {
-      message("Dashboard error: " + error.message, true);
+        addLog("Unable to restore saved settings", "WARNING");
     }
 
-    window.setInterval(() => {
-      if (!document.hidden) {
-        refreshState().catch(error => {
-          console.error("State refresh error:", error);
-        });
-      }
-    }, 3000);
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initialize, {
-      once: true
+    // Live preview while typing
+    [
+        "messageThreads",
+        "messageList",
+        "minDelay",
+        "maxDelay"
+    ].forEach(id => {
+        $(id).addEventListener("input", updatePreview);
     });
-  } else {
-    initialize();
-  }
 
-})();
+    // Validate delay range
+    function validateDelay() {
+        const min = Number($("minDelay").value);
+        const max = Number($("maxDelay").value);
 
-// Message queue planner: validates and previews only; it never sends messages.
-(() => {
-  const $ = id => document.getElementById(id);
-  const splitItems = value => String(value || "")
-    .split(/[\n,]+/).map(item => item.trim()).filter(Boolean);
+        if (
+            !Number.isFinite(min) ||
+            !Number.isFinite(max) ||
+            min < 1 ||
+            max < min
+        ) {
+            $("plannerMsg").textContent =
+                "Please enter a valid delay range.";
+            return false;
+        }
 
-  function buildQueue() {
-    const ids = splitItems($("messageThreads").value);
-    const messages = splitItems($("messageList").value);
-    const min = Number.parseInt($("minDelay").value, 10);
-    const max = Number.parseInt($("maxDelay").value, 10);
-    if (ids.some(id => !/^\d+$/.test(id))) throw new Error("Every group Thread ID must contain digits only.");
-    if (!ids.length || !messages.length) throw new Error("Enter at least one group ID and one message.");
-    if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max < min || max > 3600) {
-      throw new Error("Set delays from 1–3600 seconds; minimum must not exceed maximum.");
+        return true;
     }
-    return { ids, messages, min, max };
-  }
 
-  function render() {
-    const output = $("queueSummary");
-    const status = $("plannerMsg");
-    try {
-      const { ids, messages, min, max } = buildQueue();
-      const lines = [`Groups: ${ids.length}`, `Messages: ${messages.length}`, `Delay range: ${min}–${max} seconds`, "", "Queue preview:"];
-      ids.forEach((id, index) => {
-        lines.push(`Group ${index + 1} · ${id}`);
-        messages.forEach((message, messageIndex) => lines.push(`  ${messageIndex + 1}. ${message}`));
-      });
-      output.textContent = lines.join("\n");
-      status.textContent = "Preview ready. This tool prepares a queue for manual use; it does not dispatch messages.";
-      status.style.color = "#34d399";
-      return lines.join("\n");
-    } catch (error) {
-      output.textContent = "Enter valid group IDs and messages to see the preview.";
-      status.textContent = error.message;
-      status.style.color = "#ff6b81";
-      return "";
-    }
-  }
+    // Start monitor interface
+    $("start").addEventListener("click", () => {
+        if (monitorRunning) {
+            addLog("Monitor is already running", "WARNING");
+            return;
+        }
 
-  document.addEventListener("DOMContentLoaded", () => {
-    ["messageThreads", "messageList", "minDelay", "maxDelay"].forEach(id => {
-      $(id)?.addEventListener("input", render);
+        if (!$("thread").value.trim()) {
+            addLog("Enter a group thread ID first", "WARNING");
+            return;
+        }
+
+        if (!$("name").value.trim()) {
+            addLog("Enter a locked group name", "WARNING");
+            return;
+        }
+
+        if (!validateDelay()) return;
+
+        monitorRunning = true;
+        status.textContent = "ON";
+
+        addLog("Monitor interface started", "SUCCESS");
+        addLog("Backend monitoring is not configured yet");
     });
-    $("previewQueue")?.addEventListener("click", render);
-    $("savePlanner")?.addEventListener("click", async () => {
-      try {
-        const { ids, messages, min, max } = buildQueue();
-        await fetch("/api/config", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({
-            message_threads: ids.join(","),
-            messages: messages.join("\n"),
-            min_delay: min,
-            max_delay: max
-          })
-        }).then(async response => {
-          const data = await response.json();
-          if (!response.ok || data.ok === false) throw new Error(data.error || "Could not save settings.");
-        });
-        $("plannerMsg").textContent = "Message planner settings saved.";
-        $("plannerMsg").style.color = "#34d399";
-      } catch (error) {
-        $("plannerMsg").textContent = error.message;
-        $("plannerMsg").style.color = "#ff6b81";
-      }
+
+    // Stop monitor interface
+    $("stop").addEventListener("click", () => {
+        if (!monitorRunning) {
+            addLog("Monitor is already stopped", "WARNING");
+            return;
+        }
+
+        monitorRunning = false;
+        status.textContent = "OFF";
+
+        addLog("Monitor interface stopped", "SUCCESS");
     });
-    $("copyQueue")?.addEventListener("click", async () => {
-      const queue = render();
-      if (!queue) return;
-      try {
-        await navigator.clipboard.writeText(queue);
-        $("plannerMsg").textContent = "Queue preview copied to clipboard.";
-      } catch {
-        $("plannerMsg").textContent = "Clipboard access unavailable. Select and copy the preview manually.";
-      }
+
+    // Login placeholder
+    $("login").addEventListener("click", () => {
+        $("loginmsg").textContent =
+            "Instagram authentication backend is not configured.";
+
+        addLog("Authentication unavailable", "WARNING");
     });
-    render();
-  });
-})();
+
+    $("logout").addEventListener("click", () => {
+        $("loginmsg").textContent =
+            "No authenticated session is active.";
+
+        addLog("Logout requested");
+    });
+
+    // Initial dashboard state
+    status.textContent = "OFF";
+    $("account").textContent = "—";
+
+    addLog("INSTA BOT dashboard initialized", "SUCCESS");
+    addLog("Waiting for user activity");
+
+});
