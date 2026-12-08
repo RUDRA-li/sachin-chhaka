@@ -1,590 +1,351 @@
-"use strict";
 
-// ==========================================
-// API HELPER
-// ==========================================
+<!DOCTYPE html>
+<html lang="en">
 
-const $ = (id) => document.getElementById(id);
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-async function api(url, data = undefined) {
-    const options = {
-        method: data === undefined ? "GET" : "POST",
-        headers: {
-            "Content-Type": "application/json"
-        }
-    };
+    <title>INSTA BOT - Group Dashboard</title>
 
-    if (data !== undefined) {
-        options.body = JSON.stringify(data);
-    }
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
 
-    const response = await fetch(url, options);
+<body>
 
-    let result;
+<div class="dashboard">
 
-    try {
-        result = await response.json();
-    } catch {
-        throw new Error("Server returned an invalid response.");
-    }
+    <header class="header">
+        <div>
+            <h1>INSTA BOT</h1>
+            <p>Instagram Group Dashboard</p>
+        </div>
 
-    if (!response.ok || result.ok === false) {
-        throw new Error(result.error || "Request failed.");
-    }
+        <div class="status-indicator">
+            <span class="status-dot"></span>
+            <span>Dashboard Ready</span>
+        </div>
+    </header>
 
-    return result;
-}
 
+    <!-- 01 LOGIN -->
 
-// ==========================================
-// STATUS HELPER
-// ==========================================
+    <section class="panel">
 
-function setStatus(id, message) {
-    const element = $(id);
+        <h2>01. Instagram Login</h2>
 
-    if (element) {
-        element.textContent = message;
-    }
-}
+        <div class="form-group">
+            <label for="sessionId">Instagram Session ID</label>
 
+            <input
+                type="password"
+                id="sessionId"
+                placeholder="Enter your session ID"
+                autocomplete="off"
+            >
+        </div>
 
-// ==========================================
-// MESSAGE HELPERS
-// ==========================================
+        <div class="button-group">
 
-function getMessages() {
-    return $("messages").value
-        .split(/\r?\n/)
-        .map(message => message.trim())
-        .filter(message => message.length > 0);
-}
+            <button id="loginBtn" class="btn primary">
+                LOGIN
+            </button>
 
+            <button id="logoutBtn" class="btn danger">
+                LOGOUT
+            </button>
 
-function showPreview(messages) {
-    const preview = $("messagePreview");
+        </div>
 
-    if (!messages.length) {
-        preview.textContent = "Enter messages to preview.";
-        return;
-    }
+        <p id="loginStatus" class="status-text">
+            Not logged in
+        </p>
 
-    preview.textContent = messages
-        .map((message, index) => `${index + 1}. ${message}`)
-        .join("\n");
-}
+    </section>
 
 
-function updateBatchPreview() {
-    const messages = getMessages().slice(0, 5);
-    const preview = $("sendBatchPreview");
+    <!-- 02 GROUP CONFIGURATION -->
 
-    if (!messages.length) {
-        preview.textContent =
-            "Enter messages in the planner to prepare a batch.";
-        return;
-    }
+    <section class="panel">
 
-    preview.textContent = messages
-        .map((message, index) => `${index + 1}. ${message}`)
-        .join("\n");
-}
+        <h2>02. Group Configuration</h2>
 
+        <div class="form-group">
 
-// ==========================================
-// INSTAGRAM LOGIN
-// ==========================================
+            <label for="threadId">Group Thread ID</label>
 
-async function login() {
-    const sessionid = $("sessionId").value.trim();
+            <input
+                type="text"
+                id="threadId"
+                placeholder="Enter Instagram group thread ID"
+            >
 
-    if (!sessionid) {
-        setStatus("loginStatus", "Enter your session ID first.");
-        return;
-    }
+        </div>
 
-    const button = $("loginBtn");
+        <div class="form-group">
 
-    button.disabled = true;
-    setStatus("loginStatus", "Connecting to Instagram...");
+            <label for="lockedName">Locked Group Name</label>
 
-    try {
-        const result = await api("/api/login", {
-            sessionid: sessionid
-        });
+            <input
+                type="text"
+                id="lockedName"
+                placeholder="Enter group name"
+            >
 
-        setStatus(
-            "loginStatus",
-            `Connected successfully as @${result.account}`
-        );
+        </div>
 
-        $("sessionId").value = "";
+        <div class="form-group">
 
-        await refreshState();
+            <label for="interval">Name Check Interval (Seconds)</label>
 
-    } catch (error) {
-        setStatus("loginStatus", `Login failed: ${error.message}`);
-    } finally {
-        button.disabled = false;
-    }
-}
-
-
-async function logout() {
-    const confirmed = window.confirm(
-        "Are you sure you want to log out?"
-    );
-
-    if (!confirmed) return;
-
-    try {
-        await api("/api/logout", {});
-
-        setStatus("loginStatus", "Logged out successfully.");
-
-        await refreshState();
-
-    } catch (error) {
-        setStatus("loginStatus", error.message);
-    }
-}
-
-
-// ==========================================
-// GROUP CONFIGURATION
-// ==========================================
-
-async function saveConfig() {
-    const threadId = $("threadId").value.trim();
-    const lockedName = $("lockedName").value.trim();
-    const interval = Number($("interval").value);
-
-    if (!threadId) {
-        setStatus("loginStatus", "Enter a group Thread ID.");
-        return false;
-    }
-
-    if (!lockedName) {
-        setStatus("loginStatus", "Enter a locked group name.");
-        return false;
-    }
-
-    if (!Number.isInteger(interval) || interval < 1 || interval > 300) {
-        setStatus(
-            "loginStatus",
-            "Interval must be between 1 and 300 seconds."
-        );
-        return false;
-    }
-
-    try {
-        await api("/api/config", {
-            thread_id: threadId,
-            locked_name: lockedName,
-            interval: interval
-        });
-
-        setStatus("loginStatus", "Group settings saved.");
-
-        return true;
-
-    } catch (error) {
-        setStatus("loginStatus", error.message);
-        return false;
-    }
-}
+            <input
+                type="number"
+                id="interval"
+                value="30"
+                min="10"
+                max="300"
+            >
 
+        </div>
 
-// ==========================================
-// MESSAGE PLANNER
-// ==========================================
-
-async function savePlanner() {
-    const messages = getMessages();
+        <div class="form-group">
 
-    const mode = $("messageType").value;
-    const minDelay = Number($("minDelay").value);
-    const maxDelay = Number($("maxDelay").value);
+            <label for="currentName">Current Group Name</label>
 
-    if (!messages.length) {
-        setStatus("plannerStatus", "Enter at least one message.");
-        return false;
-    }
+            <input
+                type="text"
+                id="currentName"
+                readonly
+                placeholder="Not checked yet"
+            >
 
-    if (!["random", "sequential"].includes(mode)) {
-        setStatus("plannerStatus", "Invalid message type.");
-        return false;
-    }
+        </div>
 
-    if (
-        !Number.isInteger(minDelay) ||
-        !Number.isInteger(maxDelay) ||
-        minDelay < 1 ||
-        maxDelay > 3600 ||
-        minDelay > maxDelay
-    ) {
-        setStatus(
-            "plannerStatus",
-            "Check your delay values. Minimum must be less than or equal to maximum."
-        );
-        return false;
-    }
+        <button id="saveConfigBtn" class="btn primary">
+            SAVE CONFIGURATION
+        </button>
 
-    try {
-        const result = await api("/api/planner", {
-            messages: messages,
-            message_type: mode,
-            min_delay: minDelay,
-            max_delay: maxDelay
-        });
+    </section>
 
-        setStatus(
-            "plannerStatus",
-            `${result.count} message(s) saved successfully.`
-        );
 
-        updateBatchPreview();
+    <!-- 03 MESSAGE PLANNER -->
 
-        return true;
+    <section class="panel">
 
-    } catch (error) {
-        setStatus("plannerStatus", error.message);
-        return false;
-    }
-}
+        <h2>03. Message Planner</h2>
 
+        <div class="form-group">
 
-function previewMessages() {
-    let messages = getMessages();
+            <label for="messages">
+                Messages (One message per line)
+            </label>
 
-    if (!messages.length) {
-        showPreview([]);
-        return;
-    }
+            <textarea
+                id="messages"
+                rows="7"
+                placeholder="Enter message 1&#10;Enter message 2&#10;Enter message 3&#10;Enter message 4"
+            ></textarea>
 
-    if ($("messageType").value === "random") {
-        messages = [...messages];
+        </div>
 
-        // Fisher-Yates shuffle
-        for (let i = messages.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
+        <div class="form-group">
 
-            [messages[i], messages[j]] =
-                [messages[j], messages[i]];
-        }
-    }
+            <label for="messageType">Message Order</label>
 
-    showPreview(messages);
-}
+            <select id="messageType">
 
+                <option value="sequential">
+                    Sequential
+                </option>
 
-async function copyMessages() {
-    const messages = getMessages();
+                <option value="random">
+                    Random
+                </option>
 
-    if (!messages.length) {
-        setStatus("plannerStatus", "No messages to copy.");
-        return;
-    }
+            </select>
 
-    try {
-        await navigator.clipboard.writeText(messages.join("\n"));
+        </div>
 
-        setStatus("plannerStatus", "Messages copied to clipboard.");
+        <div class="form-row">
 
-    } catch (error) {
-        setStatus(
-            "plannerStatus",
-            "Clipboard access failed. Check browser permissions."
-        );
-    }
-}
+            <div class="form-group">
 
+                <label for="minDelay">Minimum Delay</label>
 
-// ==========================================
-// GROUP MONITOR CONTROLS
-// ==========================================
+                <input
+                    type="number"
+                    id="minDelay"
+                    value="5"
+                    min="1"
+                >
 
-async function startMonitor() {
-    const saved = await saveConfig();
+            </div>
 
-    if (!saved) return;
+            <div class="form-group">
 
-    try {
-        await api("/api/start", {});
+                <label for="maxDelay">Maximum Delay</label>
 
-        setStatus("monitorStatus", "ON");
+                <input
+                    type="number"
+                    id="maxDelay"
+                    value="10"
+                    min="1"
+                >
 
-        await refreshState();
+            </div>
 
-    } catch (error) {
-        setStatus("monitorStatus", error.message);
-    }
-}
+        </div>
 
+        <div class="button-group">
 
-async function stopMonitor() {
-    try {
-        await api("/api/stop", {});
+            <button id="previewBtn" class="btn secondary">
+                PREVIEW
+            </button>
 
-        setStatus("monitorStatus", "OFF");
+            <button id="copyBtn" class="btn secondary">
+                COPY MESSAGES
+            </button>
 
-        await refreshState();
+            <button id="savePlannerBtn" class="btn primary">
+                SAVE PLANNER
+            </button>
 
-    } catch (error) {
-        setStatus("monitorStatus", error.message);
-    }
-}
+        </div>
 
+        <div id="messagePreview" class="preview-box">
+            Message preview will appear here.
+        </div>
 
-// ==========================================
-// MESSAGE SENDER
-// ==========================================
+        <p id="plannerStatus" class="status-text"></p>
 
-async function sendBatch() {
-    const messages = getMessages().slice(0, 5);
+    </section>
 
-    if (!messages.length) {
-        setStatus("senderStatus", "Enter messages first.");
-        return;
-    }
 
-    const confirmed = window.confirm(
-        "SEND CONFIRMATION\n\n" +
-        `You are about to send ${messages.length} message(s).\n\n` +
-        messages
-            .map((message, index) => `${index + 1}. ${message}`)
-            .join("\n\n") +
-        "\n\nContinue?"
-    );
+    <!-- 04 MESSAGE SENDER -->
 
-    if (!confirmed) {
-        setStatus("senderStatus", "Sending cancelled.");
-        return;
-    }
+    <section class="panel">
 
-    // Save the current planner configuration first.
-    const saved = await savePlanner();
+        <h2>04. Four-Message Batch Sender</h2>
 
-    if (!saved) return;
+        <p class="description">
+            Send a manually confirmed batch of up to four messages.
+            Each batch runs once.
+        </p>
 
-    try {
-        const result = await api("/api/send/start", {
-            messages: messages
-        });
+        <div id="sendBatchPreview" class="preview-box">
+            Batch preview will appear here.
+        </div>
 
-        setStatus(
-            "senderStatus",
-            `Batch started. ${result.count} message(s) queued.`
-        );
+        <p id="senderStatus" class="status-text">
+            Sender idle.
+        </p>
 
-        await refreshState();
+        <div class="button-group">
 
-    } catch (error) {
-        setStatus("senderStatus", error.message);
-    }
-}
+            <button id="sendBatchBtn" class="btn primary">
+                SEND CONFIRMED BATCH
+            </button>
 
+            <button id="stopSenderBtn" class="btn danger">
+                STOP SENDER
+            </button>
 
-async function stopSender() {
-    try {
-        await api("/api/send/stop", {});
+        </div>
 
-        setStatus("senderStatus", "Stop requested.");
+    </section>
 
-        await refreshState();
 
-    } catch (error) {
-        setStatus("senderStatus", error.message);
-    }
-}
+    <!-- 05 MONITOR STATUS -->
 
+    <section class="panel">
 
-// ==========================================
-// LIVE LOGS
-// ==========================================
+        <h2>05. Monitor Status</h2>
 
-function renderLogs(logs) {
-    const container = $("liveLogs");
+        <div class="status-card">
 
-    container.replaceChildren();
+            <div class="status-item">
 
-    if (!logs || logs.length === 0) {
-        const empty = document.createElement("p");
+                <span>Group Name Monitor</span>
 
-        empty.textContent = "Waiting for activity...";
+                <strong id="monitorStatus">
+                    OFF
+                </strong>
 
-        container.appendChild(empty);
+            </div>
 
-        return;
-    }
+            <div class="status-item">
 
-    logs.forEach(entry => {
-        const line = document.createElement("p");
+                <span>Instagram Account</span>
 
-        line.textContent =
-            `[${entry.time || "--:--:--"}] ${entry.message || ""}`;
+                <strong id="accountStatus">
+                    Not connected
+                </strong>
 
-        container.appendChild(line);
-    });
+            </div>
 
-    container.scrollTop = container.scrollHeight;
-}
+        </div>
 
+    </section>
 
-async function clearLogs() {
-    try {
-        await api("/api/logs/clear", {});
 
-        lastLogs = "";
+    <!-- 06 LIVE LOGS -->
 
-        renderLogs([]);
+    <section class="panel">
 
-    } catch (error) {
-        console.error("Could not clear logs:", error);
-    }
-}
+        <div class="section-heading">
 
+            <h2>06. Live Logs</h2>
 
-// ==========================================
-// DASHBOARD REFRESH
-// ==========================================
+            <button id="clearLogsBtn" class="btn secondary">
+                CLEAR LOGS
+            </button>
 
-let initialized = false;
-let lastLogs = "";
-let refreshInProgress = false;
+        </div>
 
-async function refreshState() {
-    if (refreshInProgress) return;
+        <div id="liveLogs" class="logs-container">
 
-    refreshInProgress = true;
+            <p>No logs available.</p>
 
-    try {
-        const result = await api("/api/state");
+        </div>
 
-        // Load saved settings only once.
-        if (!initialized) {
-            const config = await api("/api/config");
+    </section>
 
-            $("threadId").value = config.thread_id || "";
-            $("lockedName").value = config.locked_name || "";
-            $("interval").value = config.interval || 15;
 
-            const planner = config.planner || {};
+    <!-- 07 CONTROL PANEL -->
 
-            $("messages").value =
-                (planner.messages || []).join("\n");
+    <section class="panel control-panel">
 
-            $("messageType").value =
-                planner.message_type || "sequential";
+        <h2>07. Control Panel</h2>
 
-            $("minDelay").value =
-                planner.min_delay || 6;
+        <div class="button-group">
 
-            $("maxDelay").value =
-                planner.max_delay || 7;
+            <button id="startBtn" class="btn success">
+                START MONITOR
+            </button>
 
-            showPreview(getMessages());
+            <button id="stopBtn" class="btn danger">
+                STOP ALL ACTIVITY
+            </button>
 
-            updateBatchPreview();
+        </div>
 
-            initialized = true;
-        }
+        <p class="description">
+            STOP ALL ACTIVITY stops both the group-name monitor
+            and any active message batch.
+        </p>
 
-        // Account status
-        setStatus(
-            "accountStatus",
-            result.account || "Not connected"
-        );
+    </section>
 
-        // Monitor status
-        setStatus(
-            "monitorStatus",
-            result.monitor_running ? "ON" : "OFF"
-        );
 
-        // Current group name
-        setStatus(
-            "currentName",
-            result.current_name || "—"
-        );
+    <footer class="footer">
+        INSTA BOT Dashboard
+    </footer>
 
-        // Sender status
-        setStatus(
-            "senderStatus",
-            result.sender_running
-                ? "Batch sending in progress..."
-                : "Sender idle."
-        );
+</div>
 
-        // Logs
-        const logs = result.logs || [];
-        const signature = JSON.stringify(logs);
 
-        if (signature !== lastLogs) {
-            renderLogs(logs);
-            lastLogs = signature;
-        }
+<script src="{{ url_for('static', filename='app.js') }}"></script>
 
-    } catch (error) {
-        console.error("Dashboard refresh error:", error);
-
-    } finally {
-        refreshInProgress = false;
-    }
-}
-
-
-// ==========================================
-// EVENT LISTENERS
-// ==========================================
-
-function initializeDashboard() {
-
-    // Login
-    $("loginBtn").addEventListener("click", login);
-
-    $("logoutBtn").addEventListener("click", logout);
-
-    // Group settings
-    $("saveConfigBtn").addEventListener("click", saveConfig);
-
-    $("startBtn").addEventListener("click", startMonitor);
-
-    $("stopBtn").addEventListener("click", stopMonitor);
-
-    // Planner
-    $("savePlannerBtn").addEventListener("click", savePlanner);
-
-    $("previewBtn").addEventListener("click", previewMessages);
-
-    $("copyBtn").addEventListener("click", copyMessages);
-
-    // Sender
-    $("sendBatchBtn").addEventListener("click", sendBatch);
-
-    $("stopSenderBtn").addEventListener("click", stopSender);
-
-    // Live logs
-    $("clearLogsBtn").addEventListener("click", clearLogs);
-
-    // Live message preview
-    $("messages").addEventListener("input", () => {
-        showPreview(getMessages());
-        updateBatchPreview();
-    });
-
-    $("messageType").addEventListener("change", previewMessages);
-
-    // Initial load
-    refreshState();
-
-    // Refresh status and logs
-    setInterval(refreshState, 2500);
-}
-
-
-// ==========================================
-// START APPLICATION
-// ==========================================
-
-document.addEventListener("DOMContentLoaded", initializeDashboard);
+</body>
+</html>
