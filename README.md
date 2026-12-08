@@ -1,20 +1,23 @@
 
-# INSTA BOT
+# ◎ INSTA BOT
 
-Instagram dashboard built with Python Flask.
+Instagram Group Dashboard built with Python Flask.
 
 ## Features
 
-- Session ID login interface
-- Instagram account connection status
-- Logout functionality
-- Dashboard live logs
-- Start and Stop dashboard monitor
+- Instagram Session ID login
+- Shared Group Thread ID
+- Group-name monitoring
+- Locked group-name comparison
+- Message planner
+- Sequential, random and repeat message previews
+- Minimum and maximum preparation delays
+- Copy messages for manual sending
+- Live activity logs
 - Render deployment support
 
 ## Project Structure
 
-```text
 INSTA-BOT/
 ├── app.py
 ├── requirements.txt
@@ -25,48 +28,58 @@ INSTA-BOT/
 └── static/
     ├── style.css
     └── app.js
-```
 
-## Run Locally
+## Local Installation
 
-### 1. Install Python dependencies
+Install Python 3.11 or newer.
+
+Install dependencies:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 2. Set SECRET_KEY
-
-Windows PowerShell:
-
-```powershell
-$env:SECRET_KEY="your-long-random-secret"
-```
-
-### 3. Start the application
+Run the application:
 
 ```bash
 python app.py
 ```
 
-### 4. Open the dashboard
+Open:
 
-```text
-http://127.0.0.1:5000
-```
+http://127.0.0.1:10000
 
-## Deploy on Render
+## Render Deployment
 
-1. Upload the project to a private GitHub repository.
+1. Upload the project to GitHub.
 2. Open Render.
 3. Create a new Web Service.
 4. Connect your GitHub repository.
-5. Render will read `render.yaml`.
-6. Deploy the application.
+5. Use the build command:
+
+```bash
+pip install -r requirements.txt
+```
+
+6. Use the start command:
+
+```bash
+gunicorn app:app --workers 1 --threads 4
+```
+
+7. Set the SECRET_KEY environment variable.
+
+## Security
+
+- Never share your Instagram Session ID.
+- Use a strong SECRET_KEY.
+- Do not expose session credentials in logs.
+- Use only accounts and groups you are authorized to access.
 
 ## Important
 
-- Keep your Instagram Session ID private.
-- Use HTTPS when accessing the deployed dashboard.
-- Login sessions are stored in memory and reset when the server restarts.
-- The Start/Stop controls currently operate the dashboard monitor, not Instagram group messaging.
+The current implementation supports read-only group-name monitoring and message preparation. Messages are sent manually. It does not automatically rename groups or broadcast messages.
+
+## License
+
+For personal and authorized use.
