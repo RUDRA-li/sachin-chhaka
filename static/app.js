@@ -1,33 +1,21 @@
 
 "use strict";
 
-/* ==========================================
-   INSTA BOT - DASHBOARD JAVASCRIPT
-========================================== */
+// ==========================================
+// API HELPER
+// ==========================================
 
 const $ = (id) => document.getElementById(id);
 
-let previewMessages = [];
-let polling = false;
-let initialized = false;
-let refreshInProgress = false;
-let pollTimer = null;
-let lastLogSignature = "";
-let logsHidden = false;
-
-
-/* ==========================================
-   API HELPER
-========================================== */
-
-async function api(url, data = null) {
+async function api(url, data = undefined) {
     const options = {
-        method: data === null ? "GET" : "POST",
-        headers: {}
+        method: data === undefined ? "GET" : "POST",
+        headers: {
+            "Content-Type": "application/json"
+        }
     };
 
-    if (data !== null) {
-        options.headers["Content-Type"] = "application/json";
+    if (data !== undefined) {
         options.body = JSON.stringify(data);
     }
 
@@ -38,7 +26,7 @@ async function api(url, data = null) {
     try {
         result = await response.json();
     } catch {
-        throw new Error("Invalid server response.");
+        throw new Error("Server returned an invalid response.");
     }
 
     if (!response.ok || result.ok === false) {
@@ -49,368 +37,422 @@ async function api(url, data = null) {
 }
 
 
-/* ==========================================
-   NOTIFICATIONS
-========================================== */
+// ==========================================
+// STATUS HELPER
+// ==========================================
 
-function notify(element, message, success = true) {
-    if (!element) return;
+function setStatus(id, message) {
+    const element = $(id);
 
-    element.textContent = message;
-    element.style.color = success ? "#00e6ad" : "#ff5375";
+    if (element) {
+        element.textContent = message;
+    }
 }
 
 
-/* ==========================================
-   INSTAGRAM LOGIN
-========================================== */
+// ==========================================
+// MESSAGE HELPERS
+// ==========================================
 
-$("loginBtn").addEventListener("click", async () => {
+function getMessages() {
+    return $("messages").value
+        .split(/\r?\n/)
+        .map(message => message.trim())
+        .filter(message => message.length > 0);
+}
+
+
+function showPreview(messages) {
+    const preview = $("messagePreview");
+
+    if (!messages.length) {
+        preview.textContent = "Enter messages to preview.";
+        return;
+    }
+
+    preview.textContent = messages
+        .map((message, index) => `${index + 1}. ${message}`)
+        .join("\n");
+}
+
+
+function updateBatchPreview() {
+    const messages = getMessages().slice(0, 5);
+    const preview = $("sendBatchPreview");
+
+    if (!messages.length) {
+        preview.textContent =
+            "Enter messages in the planner to prepare a batch.";
+        return;
+    }
+
+    preview.textContent = messages
+        .map((message, index) => `${index + 1}. ${message}`)
+        .join("\n");
+}
+
+
+// ==========================================
+// INSTAGRAM LOGIN
+// ==========================================
+
+async function login() {
     const sessionid = $("sessionId").value.trim();
 
     if (!sessionid) {
-        notify($("loginStatus"), "Enter your session ID.", false);
+        setStatus("loginStatus", "Enter your session ID first.");
         return;
     }
 
     const button = $("loginBtn");
+
     button.disabled = true;
-    button.textContent = "CONNECTING...";
+    setStatus("loginStatus", "Connecting to Instagram...");
 
     try {
-        const result = await api("/api/login", { sessionid });
+        const result = await api("/api/login", {
+            sessionid: sessionid
+        });
 
-        notify($("loginStatus"), "Connected as @" + result.account);
+        setStatus(
+            "loginStatus",
+            `Connected successfully as @${result.account}`
+        );
 
         $("sessionId").value = "";
 
         await refreshState();
 
     } catch (error) {
-        notify($("loginStatus"), error.message, false);
+        setStatus("loginStatus", `Login failed: ${error.message}`);
     } finally {
         button.disabled = false;
-        button.textContent = "➜ LOGIN";
     }
-});
+}
 
 
-/* ==========================================
-   LOGOUT
-========================================== */
+async function logout() {
+    const confirmed = window.confirm(
+        "Are you sure you want to log out?"
+    );
 
-$("logoutBtn").addEventListener("click", async () => {
-    if (!confirm("Disconnect Instagram?")) return;
+    if (!confirmed) return;
 
     try {
         await api("/api/logout", {});
 
-        notify($("loginStatus"), "Instagram disconnected.");
+        setStatus("loginStatus", "Logged out successfully.");
 
         await refreshState();
 
     } catch (error) {
-        notify($("loginStatus"), error.message, false);
+        setStatus("loginStatus", error.message);
     }
-});
-
-
-/* ==========================================
-   GROUP SETTINGS
-========================================== */
-
-function getGroupSettings() {
-    return {
-        thread_id: $("threadId").value.trim(),
-        locked_name: $("lockedName").value.trim(),
-        interval: Number($("interval").value)
-    };
 }
 
 
-$("saveConfigBtn").addEventListener("click", async () => {
-    const button = $("saveConfigBtn");
+// ==========================================
+// GROUP CONFIGURATION
+// ==========================================
 
-    button.disabled = true;
-    button.textContent = "SAVING...";
+async function saveConfig() {
+    const threadId = $("threadId").value.trim();
+    const lockedName = $("lockedName").value.trim();
+    const interval = Number($("interval").value);
+
+    if (!threadId) {
+        setStatus("loginStatus", "Enter a group Thread ID.");
+        return false;
+    }
+
+    if (!lockedName) {
+        setStatus("loginStatus", "Enter a locked group name.");
+        return false;
+    }
+
+    if (!Number.isInteger(interval) || interval < 1 || interval > 300) {
+        setStatus(
+            "loginStatus",
+            "Interval must be between 1 and 300 seconds."
+        );
+        return false;
+    }
 
     try {
-        await api("/api/config", getGroupSettings());
+        await api("/api/config", {
+            thread_id: threadId,
+            locked_name: lockedName,
+            interval: interval
+        });
 
-        notify($("loginStatus"), "Group settings saved.");
+        setStatus("loginStatus", "Group settings saved.");
 
-        button.textContent = "SAVED ✓";
+        return true;
 
     } catch (error) {
-        alert(error.message);
-        button.textContent = "SAVE GROUP SETTINGS";
-    } finally {
-        button.disabled = false;
+        setStatus("loginStatus", error.message);
+        return false;
     }
-});
-
-
-/* ==========================================
-   MESSAGE INPUT
-========================================== */
-
-function getMessages() {
-    return $("messages").value
-        .split(/\r?\n/)
-        .map(message => message.trim())
-        .filter(Boolean);
 }
 
 
-function updatePreview() {
+// ==========================================
+// MESSAGE PLANNER
+// ==========================================
+
+async function savePlanner() {
     const messages = getMessages();
 
-    $("messagePreview").textContent = messages.length
-        ? messages.map((message, index) =>
-            `${index + 1}. ${message}`
-        ).join("\n")
-        : "Enter messages to preview.";
-}
-
-
-$("messages").addEventListener("input", updatePreview);
-
-
-/* ==========================================
-   MESSAGE PLANNER SETTINGS
-========================================== */
-
-function getPlannerSettings() {
-    return {
-        messages: $("messages").value,
-        message_type: $("messageType").value,
-        min_delay: Number($("minDelay").value),
-        max_delay: Number($("maxDelay").value)
-    };
-}
-
-
-$("savePlannerBtn").addEventListener("click", async () => {
-    const button = $("savePlannerBtn");
-
-    button.disabled = true;
-    button.textContent = "SAVING...";
-
-    try {
-        const result = await api(
-            "/api/planner",
-            getPlannerSettings()
-        );
-
-        notify(
-            $("plannerStatus"),
-            `${result.count} messages saved successfully.`
-        );
-
-        button.textContent = "SAVED ✓";
-
-    } catch (error) {
-        notify($("plannerStatus"), error.message, false);
-    } finally {
-        button.disabled = false;
-
-        setTimeout(() => {
-            button.textContent = "SAVE SETTINGS";
-        }, 1500);
-    }
-});
-
-
-/* ==========================================
-   MESSAGE PREVIEW
-========================================== */
-
-$("previewBtn").addEventListener("click", async () => {
-    const button = $("previewBtn");
-
-    button.disabled = true;
-    button.textContent = "PREPARING...";
-
-    try {
-        const result = await api(
-            "/api/planner/preview",
-            {
-                messages: $("messages").value,
-                message_type: $("messageType").value
-            }
-        );
-
-        previewMessages = result.messages;
-
-        $("messagePreview").textContent =
-            previewMessages.map((message, index) =>
-                `${index + 1}. ${message}`
-            ).join("\n");
-
-        notify(
-            $("plannerStatus"),
-            `Preview prepared: ${result.count} messages.`
-        );
-
-    } catch (error) {
-        notify($("plannerStatus"), error.message, false);
-    } finally {
-        button.disabled = false;
-        button.textContent = "PREVIEW";
-    }
-});
-
-
-/* ==========================================
-   COPY MESSAGES
-========================================== */
-
-$("copyBtn").addEventListener("click", async () => {
-    const messages = previewMessages.length
-        ? previewMessages
-        : getMessages();
+    const mode = $("messageType").value;
+    const minDelay = Number($("minDelay").value);
+    const maxDelay = Number($("maxDelay").value);
 
     if (!messages.length) {
-        notify($("plannerStatus"), "No messages available.", false);
+        setStatus("plannerStatus", "Enter at least one message.");
+        return false;
+    }
+
+    if (!["random", "sequential"].includes(mode)) {
+        setStatus("plannerStatus", "Invalid message type.");
+        return false;
+    }
+
+    if (
+        !Number.isInteger(minDelay) ||
+        !Number.isInteger(maxDelay) ||
+        minDelay < 1 ||
+        maxDelay > 3600 ||
+        minDelay > maxDelay
+    ) {
+        setStatus(
+            "plannerStatus",
+            "Check your delay values. Minimum must be less than or equal to maximum."
+        );
+        return false;
+    }
+
+    try {
+        const result = await api("/api/planner", {
+            messages: messages,
+            message_type: mode,
+            min_delay: minDelay,
+            max_delay: maxDelay
+        });
+
+        setStatus(
+            "plannerStatus",
+            `${result.count} message(s) saved successfully.`
+        );
+
+        updateBatchPreview();
+
+        return true;
+
+    } catch (error) {
+        setStatus("plannerStatus", error.message);
+        return false;
+    }
+}
+
+
+function previewMessages() {
+    let messages = getMessages();
+
+    if (!messages.length) {
+        showPreview([]);
+        return;
+    }
+
+    if ($("messageType").value === "random") {
+        messages = [...messages];
+
+        // Fisher-Yates shuffle
+        for (let i = messages.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+
+            [messages[i], messages[j]] =
+                [messages[j], messages[i]];
+        }
+    }
+
+    showPreview(messages);
+}
+
+
+async function copyMessages() {
+    const messages = getMessages();
+
+    if (!messages.length) {
+        setStatus("plannerStatus", "No messages to copy.");
         return;
     }
 
     try {
         await navigator.clipboard.writeText(messages.join("\n"));
 
-        notify(
-            $("plannerStatus"),
-            `${messages.length} messages copied successfully.`
-        );
+        setStatus("plannerStatus", "Messages copied to clipboard.");
 
-    } catch {
-        notify(
-            $("plannerStatus"),
-            "Clipboard permission denied.",
-            false
+    } catch (error) {
+        setStatus(
+            "plannerStatus",
+            "Clipboard access failed. Check browser permissions."
         );
     }
-});
+}
 
 
-/* ==========================================
-   START GROUP MONITOR
-========================================== */
+// ==========================================
+// GROUP MONITOR CONTROLS
+// ==========================================
 
-$("startBtn").addEventListener("click", async () => {
-    const button = $("startBtn");
+async function startMonitor() {
+    const saved = await saveConfig();
 
-    button.disabled = true;
-    button.textContent = "STARTING...";
+    if (!saved) return;
 
     try {
-        await api("/api/start", getGroupSettings());
+        await api("/api/start", {});
 
-        notify($("loginStatus"), "Group monitor started.");
+        setStatus("monitorStatus", "ON");
 
         await refreshState();
 
     } catch (error) {
-        alert(error.message);
-    } finally {
-        button.disabled = false;
-        button.textContent = "▶ START MONITOR";
+        setStatus("monitorStatus", error.message);
     }
-});
+}
 
 
-/* ==========================================
-   STOP GROUP MONITOR
-========================================== */
-
-$("stopBtn").addEventListener("click", async () => {
-    const button = $("stopBtn");
-
-    button.disabled = true;
-
+async function stopMonitor() {
     try {
         await api("/api/stop", {});
 
-        notify($("loginStatus"), "Stop requested.");
+        setStatus("monitorStatus", "OFF");
 
         await refreshState();
 
     } catch (error) {
-        alert(error.message);
-    } finally {
-        button.disabled = false;
+        setStatus("monitorStatus", error.message);
     }
-});
+}
 
 
-/* ==========================================
-   LIVE LOGS
-========================================== */
+// ==========================================
+// MESSAGE SENDER
+// ==========================================
+
+async function sendBatch() {
+    const messages = getMessages().slice(0, 5);
+
+    if (!messages.length) {
+        setStatus("senderStatus", "Enter messages first.");
+        return;
+    }
+
+    const confirmed = window.confirm(
+        "SEND CONFIRMATION\n\n" +
+        `You are about to send ${messages.length} message(s).\n\n` +
+        messages
+            .map((message, index) => `${index + 1}. ${message}`)
+            .join("\n\n") +
+        "\n\nContinue?"
+    );
+
+    if (!confirmed) {
+        setStatus("senderStatus", "Sending cancelled.");
+        return;
+    }
+
+    // Save the current planner configuration first.
+    const saved = await savePlanner();
+
+    if (!saved) return;
+
+    try {
+        const result = await api("/api/send/start", {
+            messages: messages
+        });
+
+        setStatus(
+            "senderStatus",
+            `Batch started. ${result.count} message(s) queued.`
+        );
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus("senderStatus", error.message);
+    }
+}
+
+
+async function stopSender() {
+    try {
+        await api("/api/send/stop", {});
+
+        setStatus("senderStatus", "Stop requested.");
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus("senderStatus", error.message);
+    }
+}
+
+
+// ==========================================
+// LIVE LOGS
+// ==========================================
 
 function renderLogs(logs) {
     const container = $("liveLogs");
 
-    if (!logs || !logs.length) {
-        container.textContent = "Waiting for activity...";
+    container.replaceChildren();
+
+    if (!logs || logs.length === 0) {
+        const empty = document.createElement("p");
+
+        empty.textContent = "Waiting for activity...";
+
+        container.appendChild(empty);
+
         return;
     }
 
-    container.replaceChildren();
+    logs.forEach(entry => {
+        const line = document.createElement("p");
 
-    logs.forEach(log => {
-        const entry = document.createElement("div");
+        line.textContent =
+            `[${entry.time || "--:--:--"}] ${entry.message || ""}`;
 
-        entry.className =
-            "log-entry " + (log.level || "INFO");
-
-        entry.textContent =
-            `[${log.time}] [${log.level}] ${log.message}`;
-
-        container.appendChild(entry);
+        container.appendChild(line);
     });
 
     container.scrollTop = container.scrollHeight;
 }
 
 
-$("clearLogsBtn").addEventListener("click", () => {
-    logsHidden = true;
-    $("liveLogs").textContent = "Logs hidden from this display.";
-});
+async function clearLogs() {
+    try {
+        await api("/api/logs/clear", {});
 
+        lastLogs = "";
 
-/* ==========================================
-   RESTORE DASHBOARD SETTINGS
-========================================== */
+        renderLogs([]);
 
-function restoreSettings(result) {
-    if (initialized) return;
-
-    $("threadId").value = result.thread_id || "";
-    $("lockedName").value = result.locked_name || "";
-    $("interval").value = result.interval || 15;
-
-    if (result.planner) {
-        $("messages").value = result.planner.messages || "";
-
-        $("messageType").value =
-            result.planner.message_type || "random";
-
-        $("minDelay").value =
-            result.planner.min_delay ?? 6;
-
-        $("maxDelay").value =
-            result.planner.max_delay ?? 7;
+    } catch (error) {
+        console.error("Could not clear logs:", error);
     }
-
-    initialized = true;
-    updatePreview();
 }
 
 
-/* ==========================================
-   REFRESH DASHBOARD STATE
-========================================== */
+// ==========================================
+// DASHBOARD REFRESH
+// ==========================================
+
+let initialized = false;
+let lastLogs = "";
+let refreshInProgress = false;
 
 async function refreshState() {
     if (refreshInProgress) return;
@@ -420,96 +462,130 @@ async function refreshState() {
     try {
         const result = await api("/api/state");
 
-        $("monitorStatus").textContent =
-            result.running ? "RUNNING" : "OFF";
+        // Load saved settings only once.
+        if (!initialized) {
+            const config = await api("/api/config");
 
-        $("monitorStatus").style.color =
-            result.running ? "#00e6ad" : "#ff5375";
+            $("threadId").value = config.thread_id || "";
+            $("lockedName").value = config.locked_name || "";
+            $("interval").value = config.interval || 15;
 
-        $("accountStatus").textContent =
-            result.connected ? result.account : "Not connected";
+            const planner = config.planner || {};
 
-        $("currentName").textContent =
-            result.current_name || "—";
+            $("messages").value =
+                (planner.messages || []).join("\n");
 
-        if (result.connected) {
-            notify(
-                $("loginStatus"),
-                "Connected as @" + result.account
-            );
-        } else {
-            notify(
-                $("loginStatus"),
-                "Not connected.",
-                false
-            );
+            $("messageType").value =
+                planner.message_type || "sequential";
+
+            $("minDelay").value =
+                planner.min_delay || 6;
+
+            $("maxDelay").value =
+                planner.max_delay || 7;
+
+            showPreview(getMessages());
+
+            updateBatchPreview();
+
+            initialized = true;
         }
 
-        // Load settings only once.
-        restoreSettings(result);
+        // Account status
+        setStatus(
+            "accountStatus",
+            result.account || "Not connected"
+        );
 
-        // Detect new logs even when the log count stays at 150.
+        // Monitor status
+        setStatus(
+            "monitorStatus",
+            result.monitor_running ? "ON" : "OFF"
+        );
+
+        // Current group name
+        setStatus(
+            "currentName",
+            result.current_name || "—"
+        );
+
+        // Sender status
+        setStatus(
+            "senderStatus",
+            result.sender_running
+                ? "Batch sending in progress..."
+                : "Sender idle."
+        );
+
+        // Logs
         const logs = result.logs || [];
         const signature = JSON.stringify(logs);
 
-        if (signature !== lastLogSignature) {
-            lastLogSignature = signature;
-            logsHidden = false;
+        if (signature !== lastLogs) {
             renderLogs(logs);
+            lastLogs = signature;
         }
 
     } catch (error) {
-        console.error("Dashboard refresh:", error.message);
+        console.error("Dashboard refresh error:", error);
+
     } finally {
         refreshInProgress = false;
     }
 }
 
 
-/* ==========================================
-   AUTOMATIC STATUS REFRESH
-========================================== */
+// ==========================================
+// EVENT LISTENERS
+// ==========================================
 
-async function startPolling() {
-    if (polling) return;
+function initializeDashboard() {
 
-    polling = true;
+    // Login
+    $("loginBtn").addEventListener("click", login);
 
-    await refreshState();
+    $("logoutBtn").addEventListener("click", logout);
 
-    function scheduleNextRefresh() {
-        if (!polling) return;
+    // Group settings
+    $("saveConfigBtn").addEventListener("click", saveConfig);
 
-        pollTimer = setTimeout(async () => {
-            await refreshState();
-            scheduleNextRefresh();
-        }, 2500);
-    }
+    $("startBtn").addEventListener("click", startMonitor);
 
-    scheduleNextRefresh();
+    $("stopBtn").addEventListener("click", stopMonitor);
+
+    // Planner
+    $("savePlannerBtn").addEventListener("click", savePlanner);
+
+    $("previewBtn").addEventListener("click", previewMessages);
+
+    $("copyBtn").addEventListener("click", copyMessages);
+
+    // Sender
+    $("sendBatchBtn").addEventListener("click", sendBatch);
+
+    $("stopSenderBtn").addEventListener("click", stopSender);
+
+    // Live logs
+    $("clearLogsBtn").addEventListener("click", clearLogs);
+
+    // Live message preview
+    $("messages").addEventListener("input", () => {
+        showPreview(getMessages());
+        updateBatchPreview();
+    });
+
+    $("messageType").addEventListener("change", previewMessages);
+
+    // Initial load
+    refreshState();
+
+    // Refresh status and logs
+    setInterval(refreshState, 2500);
 }
 
 
-/* ==========================================
-   INITIALIZE
-========================================== */
+// ==========================================
+// START APPLICATION
+// ==========================================
 
-document.addEventListener("DOMContentLoaded", () => {
-    startPolling();
-    updatePreview();
-
-    console.log("INSTA BOT dashboard initialized.");
-});
-
-
-/* ==========================================
-   STOP POLLING WHEN LEAVING
-========================================== */
-
-window.addEventListener("pagehide", () => {
-    polling = false;
-
-    if (pollTimer) {
-        clearTimeout(pollTimer);
-    }
-});
+document.addEventListener("DOMContentLoaded", initializeDashboard);
