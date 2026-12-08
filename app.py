@@ -1,62 +1,48 @@
 
 import os
 import json
-import random
 import threading
-import logging
-
-from pathlib import Path
 from datetime import datetime
 
 from flask import Flask, render_template, request, jsonify
 from instagrapi import Client
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
-DATA_FILE = Path(os.environ.get("CONFIG_FILE", "config.json"))
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 
-# Locks
-state_lock = threading.RLock()
+# Shared state. Use one Gunicorn worker because this app keeps
+# the active Instagram client and monitor state in memory.
+instagram_client = None
 client_lock = threading.RLock()
-monitor_lock = threading.Lock()
-send_lock = threading.Lock()
-
-# Instagram client
-client = None
-
-# Worker threads
-monitor_thread = None
-send_thread = None
-
-# Stop events
+state_lock = threading.RLock()
 monitor_stop = threading.Event()
-send_stop = threading.Event()
+monitor_thread = None
 
-# Application state
 state = {
-    "account": None,
+    "logged_in": False,
+    "username": None,
     "thread_id": "",
     "locked_name": "",
     "interval": 15,
-    "current_name": "—",
+    "current_name": "",
     "monitor_running": False,
-    "sender_running": False,
+    "logs": [],
     "planner": {
         "messages": [],
-        "message_type": "sequential",
+        "message_type": "random",
         "min_delay": 6,
         "max_delay": 7
-    },
-    "logs": []
+    }
 }
 
 
-# --------------------------------
-# LOGGING
-# --------------------------------
+# -------------------------
+# Logging
+# -------------------------
 
-def log(message):
+def add_log(message):
     entry = {
         "time": datetime.now().strftime("%H:%M:%S"),
         "message": str(message)
@@ -64,12 +50,12 @@ def log(message):
 
     with state_lock:
         state["logs"].append(entry)
-        state["logs"] = state["logs"][-150:]
+        state["logs"] = state["logs"][-200:]
 
 
-# --------------------------------
-# CONFIGURATION
-# --------------------------------
+# -------------------------
+# Configuration storage
+# -------------------------
 
 def save_config():
     with state_lock:
@@ -80,568 +66,490 @@ def save_config():
             "planner": state["planner"]
         }
 
-    try:
-        DATA_FILE.write_text(
-            json.dumps(data, indent=2),
-            encoding="utf-8"
-        )
-    except Exception as exc:
-        log(f"Config save error: {exc}")
+    with open(CONFIG_FILE, "w", encoding="utf-8") as file:
+        json.dump(data, file, indent=4)
 
 
 def load_config():
-    if not DATA_FILE.exists():
+    if not os.path.exists(CONFIG_FILE):
         return
 
     try:
-        data = json.loads(
-            DATA_FILE.read_text(encoding="utf-8")
-        )
+        with open(CONFIG_FILE, "r", encoding="utf-8") as file:
+            data = json.load(file)
 
         with state_lock:
-            state["thread_id"] = str(
-                data.get("thread_id", "")
-            )
-
-            state["locked_name"] = str(
-                data.get("locked_name", "")
-            )
-
-            state["interval"] = max(
-                5,
-                min(300, int(data.get("interval", 15)))
-            )
+            state["thread_id"] = str(data.get("thread_id", ""))
+            state["locked_name"] = str(data.get("locked_name", ""))
+            state["interval"] = max(1, min(
+                300, int(data.get("interval", 15))
+            ))
 
             planner = data.get("planner", {})
-
             if isinstance(planner, dict):
                 state["planner"].update(planner)
 
-    except Exception as exc:
-        logging.exception("Config loading failed: %s", exc)
+        add_log("Configuration loaded.")
+
+    except Exception as error:
+        add_log(f"Configuration load error: {error}")
 
 
-# --------------------------------
-# INSTAGRAM CLIENT
-# --------------------------------
+# -------------------------
+# Instagram client
+# -------------------------
 
 def get_client():
     with client_lock:
-        return client
+        if instagram_client is None:
+            raise RuntimeError("Please log in to Instagram first.")
+
+        return instagram_client
 
 
-# --------------------------------
-# STOP MONITOR
-# --------------------------------
+def valid_thread_id(value):
+    value = str(value).strip()
 
-def stop_monitor():
-    monitor_stop.set()
+    if not value.isdigit():
+        return None
 
-    thread = monitor_thread
-
-    if (
-        thread
-        and thread.is_alive()
-        and thread != threading.current_thread()
-    ):
-        thread.join(timeout=3)
-
-    with state_lock:
-        state["monitor_running"] = False
+    number = int(value)
+    return number if number > 0 else None
 
 
-# --------------------------------
-# STOP SENDER
-# --------------------------------
+# -------------------------
+# Homepage and health check
+# -------------------------
 
-def stop_sender():
-    send_stop.set()
-
-    thread = send_thread
-
-    if (
-        thread
-        and thread.is_alive()
-        and thread != threading.current_thread()
-    ):
-        thread.join(timeout=3)
-
-    with state_lock:
-        state["sender_running"] = False
+@app.route("/")
+def home():
+    return render_template("index.html")
 
 
-# --------------------------------
-# INSTAGRAM LOGIN
-# --------------------------------
+@app.route("/healthz")
+def healthz():
+    return jsonify({"status": "ok"})
 
-@app.post("/api/login")
+
+# -------------------------
+# Instagram login
+# -------------------------
+
+@app.route("/api/login", methods=["POST"])
 def api_login():
-    global client
+    global instagram_client
 
     data = request.get_json(silent=True) or {}
-
-    session_id = str(
-        data.get("sessionid", "")
-    ).strip()
+    session_id = str(data.get("session_id", "")).strip()
 
     if not session_id:
         return jsonify({
-            "ok": False,
-            "error": "Enter Instagram session ID."
+            "success": False,
+            "error": "Please enter your Instagram session ID."
         }), 400
-
-    stop_monitor()
-    stop_sender()
 
     try:
         new_client = Client()
-
         new_client.login_by_sessionid(session_id)
 
-        username = new_client.username or "Connected"
+        username = new_client.username or "Instagram user"
 
         with client_lock:
-            client = new_client
+            instagram_client = new_client
 
         with state_lock:
-            state["account"] = username
+            state["logged_in"] = True
+            state["username"] = username
 
-        log(f"Instagram connected: @{username}")
+        add_log(f"Logged in as @{username}")
 
         return jsonify({
-            "ok": True,
-            "account": username
+            "success": True,
+            "username": username
         })
 
-    except Exception as exc:
-        with client_lock:
-            client = None
-
-        with state_lock:
-            state["account"] = None
-
-        log(f"Instagram login failed: {exc}")
+    except Exception as error:
+        add_log(f"Instagram login failed: {error}")
 
         return jsonify({
-            "ok": False,
-            "error": str(exc)
+            "success": False,
+            "error": str(error)
         }), 400
 
 
-# --------------------------------
-# INSTAGRAM LOGOUT
-# --------------------------------
+# -------------------------
+# Instagram logout
+# -------------------------
 
-@app.post("/api/logout")
+@app.route("/api/logout", methods=["POST"])
 def api_logout():
-    global client
+    global instagram_client
 
     stop_monitor()
-    stop_sender()
 
     with client_lock:
-        client = None
+        instagram_client = None
 
     with state_lock:
-        state["account"] = None
+        state["logged_in"] = False
+        state["username"] = None
+        state["current_name"] = ""
 
-    log("Instagram disconnected.")
+    add_log("Instagram account logged out.")
 
-    return jsonify({"ok": True})
+    return jsonify({"success": True})
 
 
-# --------------------------------
-# LOAD INSTAGRAM CONVERSATIONS
-# --------------------------------
+# -------------------------
+# Group configuration
+# -------------------------
 
-@app.get("/api/threads")
-def api_threads():
-    cl = get_client()
+@app.route("/api/config", methods=["GET", "POST"])
+def api_config():
 
-    if not cl:
-        return jsonify({
-            "ok": False,
-            "error": "Log in first."
-        }), 401
-
-    try:
-        with client_lock:
-            threads = cl.direct_threads(amount=30)
-
-        results = []
-
-        for thread in threads:
-            results.append({
-                "id": str(thread.id),
-                "title": (
-                    getattr(thread, "thread_title", None)
-                    or "Instagram conversation"
-                )
+    if request.method == "GET":
+        with state_lock:
+            return jsonify({
+                "success": True,
+                "thread_id": state["thread_id"],
+                "locked_name": state["locked_name"],
+                "interval": state["interval"],
+                "current_name": state["current_name"]
             })
 
-        log(f"Loaded {len(results)} Instagram conversations.")
-
-        return jsonify({
-            "ok": True,
-            "threads": results
-        })
-
-    except Exception as exc:
-        log(f"Conversation loading failed: {exc}")
-
-        return jsonify({
-            "ok": False,
-            "error": str(exc)
-        }), 400
-
-
-# --------------------------------
-# GET CONFIGURATION
-# --------------------------------
-
-@app.get("/api/config")
-def api_get_config():
-    with state_lock:
-        return jsonify({
-            "ok": True,
-            "thread_id": state["thread_id"],
-            "locked_name": state["locked_name"],
-            "interval": state["interval"],
-            "planner": state["planner"]
-        })
-
-
-# --------------------------------
-# SAVE GROUP CONFIGURATION
-# --------------------------------
-
-@app.post("/api/config")
-def api_save_config():
     data = request.get_json(silent=True) or {}
+
+    thread_id = str(data.get("thread_id", "")).strip()
+    locked_name = str(data.get("locked_name", "")).strip()
 
     try:
-        thread_id = str(
-            data.get("thread_id", "")
-        ).strip()
-
-        locked_name = str(
-            data.get("locked_name", "")
-        ).strip()
-
-        interval = int(
-            data.get("interval", 15)
-        )
-
-        if not 5 <= interval <= 300:
-            raise ValueError(
-                "Interval must be between 5 and 300 seconds."
-            )
-
-        if thread_id and not thread_id.isdigit():
-            raise ValueError("Invalid conversation ID.")
-
-        with state_lock:
-            state["thread_id"] = thread_id
-            state["locked_name"] = locked_name
-            state["interval"] = interval
-
-        save_config()
-
-        log("Group configuration saved.")
-
-        return jsonify({"ok": True})
-
-    except Exception as exc:
+        interval = int(data.get("interval", 15))
+    except (ValueError, TypeError):
         return jsonify({
-            "ok": False,
-            "error": str(exc)
+            "success": False,
+            "error": "Interval must be a number."
         }), 400
 
+    if interval < 1 or interval > 300:
+        return jsonify({
+            "success": False,
+            "error": "Interval must be between 1 and 300 seconds."
+        }), 400
 
-# --------------------------------
-# SAVE MESSAGE PLANNER
-# --------------------------------
+    if thread_id and not valid_thread_id(thread_id):
+        return jsonify({
+            "success": False,
+            "error": "Group Thread ID must contain digits only."
+        }), 400
 
-@app.post("/api/planner")
-def api_save_planner():
+    with state_lock:
+        state["thread_id"] = thread_id
+        state["locked_name"] = locked_name
+        state["interval"] = interval
+
+    try:
+        save_config()
+    except OSError as error:
+        return jsonify({
+            "success": False,
+            "error": f"Could not save settings: {error}"
+        }), 500
+
+    add_log("Group settings saved.")
+
+    return jsonify({"success": True})
+
+
+# -------------------------
+# Message planner
+# -------------------------
+
+@app.route("/api/planner", methods=["GET", "POST"])
+def api_planner():
+
+    if request.method == "GET":
+        with state_lock:
+            return jsonify({
+                "success": True,
+                **state["planner"]
+            })
+
     data = request.get_json(silent=True) or {}
+    messages = data.get("messages", [])
+
+    if not isinstance(messages, list):
+        return jsonify({
+            "success": False,
+            "error": "Messages must be a list."
+        }), 400
 
     messages = [
-        line.strip()
-        for line in str(
-            data.get("messages", "")
-        ).splitlines()
-        if line.strip()
+        str(message).strip()
+        for message in messages
+        if str(message).strip()
     ]
 
-    mode = data.get(
-        "message_type",
-        "sequential"
-    )
+    message_type = data.get("message_type", "random")
 
-    if mode not in ("random", "sequential"):
+    if message_type not in ("random", "sequential"):
         return jsonify({
-            "ok": False,
-            "error": "Invalid message order."
+            "success": False,
+            "error": "Invalid message type."
         }), 400
 
     try:
         min_delay = int(data.get("min_delay", 6))
         max_delay = int(data.get("max_delay", 7))
-
-        if not 1 <= min_delay <= max_delay <= 3600:
-            raise ValueError("Invalid delay settings.")
-
-        with state_lock:
-            state["planner"] = {
-                "messages": messages,
-                "message_type": mode,
-                "min_delay": min_delay,
-                "max_delay": max_delay
-            }
-
-        save_config()
-
-        log(f"Planner saved: {len(messages)} messages.")
-
+    except (ValueError, TypeError):
         return jsonify({
-            "ok": True,
-            "count": len(messages)
-        })
-
-    except Exception as exc:
-        return jsonify({
-            "ok": False,
-            "error": str(exc)
+            "success": False,
+            "error": "Delay values must be numbers."
         }), 400
 
+    if min_delay < 1 or max_delay < min_delay or max_delay > 3600:
+        return jsonify({
+            "success": False,
+            "error": "Check the minimum and maximum delay values."
+        }), 400
 
-# --------------------------------
-# SEND ONE REAL INSTAGRAM MESSAGE
-# --------------------------------
+    with state_lock:
+        state["planner"] = {
+            "messages": messages,
+            "message_type": message_type,
+            "min_delay": min_delay,
+            "max_delay": max_delay
+        }
 
-@app.post("/api/send/one")
+    try:
+        save_config()
+    except OSError as error:
+        return jsonify({
+            "success": False,
+            "error": str(error)
+        }), 500
+
+    add_log(f"Planner saved: {len(messages)} messages.")
+
+    return jsonify({
+        "success": True,
+        "message_count": len(messages)
+    })
+
+
+# -------------------------
+# Send one confirmed message
+# -------------------------
+
+@app.route("/api/send/one", methods=["POST"])
 def api_send_one():
     data = request.get_json(silent=True) or {}
 
-    message = str(
-        data.get("message", "")
-    ).strip()
+    thread_id = valid_thread_id(data.get("thread_id", ""))
+    message = str(data.get("message", "")).strip()
 
-    thread_id = str(
-        data.get("thread_id", "")
-    ).strip()
-
-    cl = get_client()
-
-    if not cl:
+    if not thread_id or not message:
         return jsonify({
-            "ok": False,
-            "error": "Log in to Instagram first."
-        }), 401
-
-    if not message:
-        return jsonify({
-            "ok": False,
-            "error": "Message cannot be empty."
-        }), 400
-
-    if not thread_id or not thread_id.isdigit():
-        return jsonify({
-            "ok": False,
-            "error": "Select a valid Instagram conversation."
+            "success": False,
+            "error": "A valid Group Thread ID and message are required."
         }), 400
 
     try:
+        instagram = get_client()
+
         with client_lock:
-            result = cl.direct_send(
+            result = instagram.direct_send(
                 message,
-                thread_ids=[int(thread_id)]
+                thread_ids=[thread_id]
             )
 
-        message_id = getattr(result, "id", None)
-
-        log(
-            f"Instagram accepted message for chat {thread_id}. "
-            f"ID: {message_id}"
-        )
+        message_id = getattr(result, "id", "sent")
+        add_log(f"Message sent to group {thread_id}.")
 
         return jsonify({
-            "ok": True,
-            "message": "Instagram accepted the message.",
-            "message_id": str(message_id) if message_id else None
+            "success": True,
+            "message_id": str(message_id)
         })
 
-    except Exception as exc:
-        log(f"Instagram message error: {exc}")
+    except Exception as error:
+        add_log(f"Message sending failed: {error}")
 
         return jsonify({
-            "ok": False,
-            "error": str(exc)
+            "success": False,
+            "error": str(error)
         }), 400
 
 
-# --------------------------------
-# GROUP TITLE MONITOR WORKER
-# --------------------------------
+# -------------------------
+# Group title monitor
+# -------------------------
 
 def monitor_worker():
-    log("Group monitor started.")
+    add_log("Group monitor started.")
 
     try:
         while not monitor_stop.is_set():
-
-            cl = get_client()
 
             with state_lock:
                 thread_id = state["thread_id"]
                 locked_name = state["locked_name"]
                 interval = state["interval"]
 
-            if not cl:
-                log("Monitor stopped: Instagram disconnected.")
-                break
+            numeric_id = valid_thread_id(thread_id)
 
-            if not thread_id or not locked_name:
-                log("Group ID or locked name is missing.")
+            if not numeric_id or not locked_name:
+                add_log("Enter and save a valid Thread ID and locked name.")
                 break
 
             try:
-                with client_lock:
-                    thread_info = cl.direct_thread(
-                        int(thread_id)
-                    )
+                instagram = get_client()
 
-                current = (
-                    getattr(thread_info, "thread_title", None)
-                    or ""
-                )
+                with client_lock:
+                    thread = instagram.direct_thread(numeric_id)
+
+                current_name = getattr(thread, "thread_title", "") or ""
 
                 with state_lock:
-                    state["current_name"] = current or "—"
+                    state["current_name"] = current_name
 
-                if current and current != locked_name:
-
-                    log(f"Group title changed: {current}")
-
+                if current_name != locked_name:
                     with client_lock:
-                        cl.direct_thread_update_title(
-                            int(thread_id),
+                        instagram.direct_thread_update_title(
+                            numeric_id,
                             locked_name
                         )
 
-                    log(f"Group title restored: {locked_name}")
+                    add_log(f"Group name changed to: {locked_name}")
 
-                else:
-                    log(
-                        f"Group title checked: {current or 'unnamed'}"
-                    )
+                if monitor_stop.wait(interval):
+                    break
 
-            except Exception as exc:
-                log(f"Monitor error: {exc}")
+            except Exception as error:
+                add_log(f"Monitor error: {error}")
 
-            monitor_stop.wait(interval)
+                if monitor_stop.wait(10):
+                    break
 
     finally:
         with state_lock:
             state["monitor_running"] = False
 
-        log("Group monitor stopped.")
+        add_log("Group monitor stopped.")
 
 
-# --------------------------------
-# START GROUP MONITOR
-# --------------------------------
-
-@app.post("/api/start")
+@app.route("/api/start", methods=["POST"])
 def api_start():
     global monitor_thread
 
-    if not get_client():
+    try:
+        get_client()
+    except RuntimeError as error:
         return jsonify({
-            "ok": False,
-            "error": "Log in first."
-        }), 401
+            "success": False,
+            "error": str(error)
+        }), 400
 
     with state_lock:
-        if not state["thread_id"] or not state["locked_name"]:
+        numeric_id = valid_thread_id(state["thread_id"])
+
+        if not numeric_id or not state["locked_name"]:
             return jsonify({
-                "ok": False,
-                "error": "Save group settings first."
+                "success": False,
+                "error": "Save a valid Group Thread ID and locked name first."
             }), 400
 
-    with monitor_lock:
+        if state["monitor_running"]:
+            return jsonify({
+                "success": True,
+                "message": "Monitor is already running."
+            })
+
         if monitor_thread and monitor_thread.is_alive():
             return jsonify({
-                "ok": False,
-                "error": "Monitor already running."
+                "success": False,
+                "error": "The previous monitor is still stopping. Try again shortly."
             }), 409
 
-        monitor_stop.clear()
+        state["monitor_running"] = True
 
-        with state_lock:
-            state["monitor_running"] = True
+    monitor_stop.clear()
 
-        monitor_thread = threading.Thread(
-            target=monitor_worker,
-            daemon=True
-        )
+    monitor_thread = threading.Thread(
+        target=monitor_worker,
+        daemon=True
+    )
+    monitor_thread.start()
 
-        monitor_thread.start()
-
-    return jsonify({"ok": True})
+    return jsonify({"success": True})
 
 
-# --------------------------------
-# STOP GROUP MONITOR
-# --------------------------------
+def stop_monitor():
+    monitor_stop.set()
 
-@app.post("/api/stop")
+    with state_lock:
+        state["monitor_running"] = False
+
+
+@app.route("/api/stop", methods=["POST"])
 def api_stop():
     stop_monitor()
+    add_log("Monitor stop requested.")
 
-    return jsonify({"ok": True})
+    return jsonify({"success": True})
 
 
-# --------------------------------
-# LIVE APPLICATION STATE
-# --------------------------------
+# -------------------------
+# Dashboard state
+# -------------------------
 
-@app.get("/api/state")
+@app.route("/api/state", methods=["GET"])
 def api_state():
     with state_lock:
         return jsonify({
-            "ok": True,
-            "account": state["account"],
-            "current_name": state["current_name"],
+            "success": True,
+            "logged_in": state["logged_in"],
+            "username": state["username"],
             "monitor_running": state["monitor_running"],
-            "sender_running": state["sender_running"],
+            "thread_id": state["thread_id"],
+            "locked_name": state["locked_name"],
+            "interval": state["interval"],
+            "current_name": state["current_name"]
+        })
+
+
+# -------------------------
+# Live logs
+# -------------------------
+
+@app.route("/api/logs", methods=["GET"])
+def api_logs():
+    with state_lock:
+        return jsonify({
+            "success": True,
             "logs": list(state["logs"])
         })
 
 
-# --------------------------------
-# CLEAR LOGS
-# --------------------------------
-
-@app.post("/api/logs/clear")
+@app.route("/api/logs/clear", methods=["POST"])
 def api_clear_logs():
     with state_lock:
         state["logs"] = []
 
-    return jsonify({"ok": True})
+    return jsonify({"success": True})
 
 
-# --------------------------------
-# APPLICATION START
-# --------------------------------
+# -------------------------
+# Start locally
+# Render uses Gunicorn, not this block.
+# -------------------------
 
 load_config()
 
 if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 10000))
+
     app.run(
-        host="127.0.0.1",
-        port=5000,
+        host="0.0.0.0",
+        port=port,
         debug=False,
         threaded=True
     )
