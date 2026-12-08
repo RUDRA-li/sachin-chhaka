@@ -4,8 +4,10 @@ services:
     name: insta-bot
     runtime: python
     plan: free
+
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app
+    startCommand: gunicorn app:app --workers 1
+
     healthCheckPath: /health
 
     envVars:
