@@ -2,50 +2,53 @@
 document.addEventListener("DOMContentLoaded", () => {
     const $ = (id) => document.getElementById(id);
 
-    const loginBtn = $("loginBtn");
-    const logoutBtn = $("logoutBtn");
-    const sessionInput = $("sessionId");
-    const statusText = $("connectionStatus");
-    const usernameText = $("username");
+    const loginBtn = $("login");
+    const logoutBtn = $("logout");
+    const sessionInput = $("session");
+    const loginMsg = $("loginmsg");
 
-    const startBtn = $("startBtn");
-    const stopBtn = $("stopBtn");
-    const logsContainer = $("logs");
+    const statusEl = $("status");
+    const accountEl = $("account");
 
-    let isRunning = false;
-    let logTimer = null;
+    const startBtn = $("start");
+    const stopBtn = $("stop");
+    const logsEl = $("logs");
 
-    // ------------------------------------------------
-    // HELPERS
-    // ------------------------------------------------
+    const previewBtn = $("previewQueue");
+    const copyBtn = $("copyQueue");
+    const saveBtn = $("savePlanner");
 
-    function addLog(message, type = "info") {
-        if (!logsContainer) return;
+    const plannerMsg = $("plannerMsg");
+    const queueSummary = $("queueSummary");
 
-        const line = document.createElement("div");
-        line.className = `log-entry ${type}`;
-        line.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+    let monitorRunning = false;
+    let monitorTimer = null;
+    let currentQueue = [];
 
-        logsContainer.appendChild(line);
-        logsContainer.scrollTop = logsContainer.scrollHeight;
-    }
+    // ----------------------------------------
+    // LOGS
+    // ----------------------------------------
 
-    function setConnectionStatus(connected, username = "") {
-        if (statusText) {
-            statusText.textContent = connected ? "Connected" : "Disconnected";
-            statusText.classList.toggle("connected", connected);
-            statusText.classList.toggle("disconnected", !connected);
+    function addLog(message) {
+        if (!logsEl) return;
+
+        if (logsEl.textContent.trim() === "Waiting for activity...") {
+            logsEl.textContent = "";
         }
 
-        if (usernameText) {
-            usernameText.textContent = connected ? `@${username}` : "Not connected";
-        }
+        const entry = document.createElement("div");
+        entry.textContent =
+            `[${new Date().toLocaleTimeString()}] ${message}`;
 
-        if (loginBtn) loginBtn.disabled = connected;
-        if (logoutBtn) logoutBtn.disabled = !connected;
+        logsEl.appendChild(entry);
+        logsEl.scrollTop = logsEl.scrollHeight;
     }
 
-    async function apiRequest(url, options = {}) {
+    // ----------------------------------------
+    // API
+    // ----------------------------------------
+
+    async function api(url, options = {}) {
         const response = await fetch(url, {
             credentials: "same-origin",
             ...options,
@@ -64,136 +67,269 @@ document.addEventListener("DOMContentLoaded", () => {
         return data;
     }
 
-    // ------------------------------------------------
-    // LOGIN
-    // ------------------------------------------------
+    // ----------------------------------------
+    // ACCOUNT STATUS
+    // ----------------------------------------
 
-    if (loginBtn) {
-        loginBtn.addEventListener("click", async () => {
-            const sessionid = sessionInput?.value.trim();
+    function setAccount(connected, username = "") {
+        if (statusEl) {
+            statusEl.textContent = monitorRunning ? "ON" : "OFF";
+        }
 
-            if (!sessionid) {
-                addLog("Please enter your Instagram Session ID.", "error");
-                return;
-            }
+        if (accountEl) {
+            accountEl.textContent = connected ? `@${username}` : "—";
+        }
 
-            loginBtn.disabled = true;
-            loginBtn.textContent = "Connecting...";
-
-            try {
-                const data = await apiRequest("/api/login", {
-                    method: "POST",
-                    body: JSON.stringify({ sessionid })
-                });
-
-                setConnectionStatus(true, data.username);
-                addLog(`Instagram connected: @${data.username}`, "success");
-
-                if (sessionInput) sessionInput.value = "";
-
-            } catch (error) {
-                addLog(error.message, "error");
-                setConnectionStatus(false);
-
-            } finally {
-                loginBtn.disabled = false;
-                loginBtn.textContent = "Connect";
-            }
-        });
+        if (loginBtn) loginBtn.disabled = connected;
+        if (logoutBtn) logoutBtn.disabled = !connected;
     }
-
-    // ------------------------------------------------
-    // LOGOUT
-    // ------------------------------------------------
-
-    if (logoutBtn) {
-        logoutBtn.addEventListener("click", async () => {
-            logoutBtn.disabled = true;
-
-            try {
-                const data = await apiRequest("/api/logout", {
-                    method: "POST",
-                    body: JSON.stringify({})
-                });
-
-                setConnectionStatus(false);
-                addLog(data.message, "info");
-
-            } catch (error) {
-                addLog(error.message, "error");
-                logoutBtn.disabled = false;
-            }
-        });
-    }
-
-    // ------------------------------------------------
-    // CHECK LOGIN STATUS
-    // ------------------------------------------------
 
     async function checkStatus() {
         try {
-            const data = await apiRequest("/api/status");
+            const data = await api("/api/status");
+
+            setAccount(data.logged_in, data.username || "");
 
             if (data.logged_in) {
-                setConnectionStatus(true, data.username);
-            } else {
-                setConnectionStatus(false);
+                addLog(`Connected to @${data.username}`);
             }
         } catch (error) {
-            addLog("Unable to check account status.", "error");
+            addLog("Could not check Instagram account status.");
         }
     }
 
-    // ------------------------------------------------
-    // START / STOP DASHBOARD MONITOR
-    // ------------------------------------------------
+    // ----------------------------------------
+    // LOGIN
+    // ----------------------------------------
 
-    function startMonitor() {
-        if (isRunning) return;
+    loginBtn?.addEventListener("click", async () => {
+        const sessionid = sessionInput.value.trim();
 
-        isRunning = true;
+        if (!sessionid) {
+            loginMsg.textContent = "Enter your Session ID first.";
+            return;
+        }
+
+        loginBtn.disabled = true;
+        loginMsg.textContent = "Connecting...";
+
+        try {
+            const data = await api("/api/login", {
+                method: "POST",
+                body: JSON.stringify({ sessionid })
+            });
+
+            setAccount(true, data.username);
+
+            loginMsg.textContent = data.message;
+            sessionInput.value = "";
+
+            addLog(`Instagram account connected: @${data.username}`);
+        } catch (error) {
+            loginMsg.textContent = error.message;
+            addLog(`Login failed: ${error.message}`);
+        } finally {
+            loginBtn.disabled = false;
+        }
+    });
+
+    // ----------------------------------------
+    // LOGOUT
+    // ----------------------------------------
+
+    logoutBtn?.addEventListener("click", async () => {
+        logoutBtn.disabled = true;
+
+        try {
+            const data = await api("/api/logout", {
+                method: "POST",
+                body: JSON.stringify({})
+            });
+
+            setAccount(false);
+            loginMsg.textContent = data.message;
+
+            addLog("Instagram account disconnected.");
+        } catch (error) {
+            loginMsg.textContent = error.message;
+            logoutBtn.disabled = false;
+        }
+    });
+
+    // ----------------------------------------
+    // MESSAGE PLANNER
+    // ----------------------------------------
+
+    function buildQueue() {
+        const threads = $("messageThreads").value
+            .split("\n")
+            .map(value => value.trim())
+            .filter(Boolean);
+
+        const messages = $("messageList").value
+            .split("\n")
+            .map(value => value.trim())
+            .filter(Boolean);
+
+        currentQueue = [];
+
+        if (!threads.length || !messages.length) {
+            queueSummary.textContent =
+                "Enter group IDs and messages to preview.";
+            return;
+        }
+
+        threads.forEach((thread, index) => {
+            currentQueue.push({
+                thread,
+                message: messages[index % messages.length]
+            });
+        });
+
+        queueSummary.textContent =
+            `${currentQueue.length} preview item(s) prepared.\n\n` +
+            currentQueue.map((item, index) =>
+                `${index + 1}. Group: ${item.thread}\nMessage: ${item.message}`
+            ).join("\n\n");
+    }
+
+    previewBtn?.addEventListener("click", () => {
+        buildQueue();
+        plannerMsg.textContent = "Queue preview updated.";
+        addLog("Message queue preview generated.");
+    });
+
+    $("messageThreads")?.addEventListener("input", buildQueue);
+    $("messageList")?.addEventListener("input", buildQueue);
+
+    copyBtn?.addEventListener("click", async () => {
+        buildQueue();
+
+        if (!currentQueue.length) {
+            plannerMsg.textContent = "Nothing to copy.";
+            return;
+        }
+
+        const text = currentQueue.map((item, index) =>
+            `${index + 1}. Group: ${item.thread}\n${item.message}`
+        ).join("\n\n");
+
+        try {
+            await navigator.clipboard.writeText(text);
+            plannerMsg.textContent = "Queue copied.";
+            addLog("Queue copied to clipboard.");
+        } catch {
+            plannerMsg.textContent =
+                "Clipboard unavailable. Copy the preview manually.";
+        }
+    });
+
+    // ----------------------------------------
+    // SAVE PLANNER SETTINGS
+    // ----------------------------------------
+
+    saveBtn?.addEventListener("click", () => {
+        const settings = {
+            threads: $("messageThreads").value,
+            messages: $("messageList").value,
+            minDelay: $("minDelay").value,
+            maxDelay: $("maxDelay").value,
+            thread: $("thread").value,
+            name: $("name").value,
+            interval: $("interval").value
+        };
+
+        try {
+            localStorage.setItem(
+                "instaBotPlanner",
+                JSON.stringify(settings)
+            );
+
+            plannerMsg.textContent = "Settings saved in this browser.";
+            addLog("Planner settings saved.");
+        } catch {
+            plannerMsg.textContent = "Could not save settings.";
+        }
+    });
+
+    function loadSettings() {
+        try {
+            const settings = JSON.parse(
+                localStorage.getItem("instaBotPlanner") || "{}"
+            );
+
+            if (settings.threads !== undefined)
+                $("messageThreads").value = settings.threads;
+
+            if (settings.messages !== undefined)
+                $("messageList").value = settings.messages;
+
+            if (settings.minDelay !== undefined)
+                $("minDelay").value = settings.minDelay;
+
+            if (settings.maxDelay !== undefined)
+                $("maxDelay").value = settings.maxDelay;
+
+            if (settings.thread !== undefined)
+                $("thread").value = settings.thread;
+
+            if (settings.name !== undefined)
+                $("name").value = settings.name;
+
+            if (settings.interval !== undefined)
+                $("interval").value = settings.interval;
+
+            buildQueue();
+        } catch {
+            addLog("Could not load saved planner settings.");
+        }
+    }
+
+    // ----------------------------------------
+    // START / STOP MONITOR DISPLAY
+    // ----------------------------------------
+
+    function updateMonitorStatus() {
+        if (statusEl) {
+            statusEl.textContent = monitorRunning ? "ON" : "OFF";
+        }
+    }
+
+    startBtn?.addEventListener("click", () => {
+        if (monitorRunning) return;
+
+        monitorRunning = true;
 
         if (startBtn) startBtn.disabled = true;
         if (stopBtn) stopBtn.disabled = false;
 
-        addLog("Dashboard monitor started.", "success");
+        updateMonitorStatus();
+        addLog("Dashboard monitor started.");
+    });
 
-        logTimer = setInterval(() => {
-            addLog("Dashboard is running.");
-        }, 10000);
-    }
+    stopBtn?.addEventListener("click", () => {
+        monitorRunning = false;
 
-    function stopMonitor() {
-        if (!isRunning) return;
-
-        isRunning = false;
-
-        if (logTimer) {
-            clearInterval(logTimer);
-            logTimer = null;
+        if (monitorTimer) {
+            clearInterval(monitorTimer);
+            monitorTimer = null;
         }
 
         if (startBtn) startBtn.disabled = false;
         if (stopBtn) stopBtn.disabled = true;
 
-        addLog("Dashboard monitor stopped.", "info");
-    }
+        updateMonitorStatus();
+        addLog("Dashboard monitor stopped.");
+    });
 
-    if (startBtn) {
-        startBtn.addEventListener("click", startMonitor);
-    }
-
-    if (stopBtn) {
-        stopBtn.addEventListener("click", stopMonitor);
-        stopBtn.disabled = true;
-    }
-
-    // ------------------------------------------------
+    // ----------------------------------------
     // INITIALIZE
-    // ------------------------------------------------
+    // ----------------------------------------
 
-    setConnectionStatus(false);
+    if (stopBtn) stopBtn.disabled = true;
+
+    loadSettings();
     checkStatus();
 
-    addLog("INSTA BOT dashboard initialized.", "success");
+    addLog("INSTA BOT dashboard ready.");
 });
