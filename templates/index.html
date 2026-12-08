@@ -1,164 +1,381 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
     <title>INSTA BOT</title>
-    <link rel="stylesheet" href="/static/style.css?v=4">
+
+    <link rel="stylesheet" href="/static/style.css?v=5">
 </head>
+
 <body>
 
 <main class="shell">
 
+    <!-- HEADER -->
+
     <header>
         <div class="brand">◎ INSTA BOT</div>
+
         <div class="subtitle">
             INSTAGRAM GROUP DASHBOARD
         </div>
+
         <div class="dots">
             <i></i><i></i><i></i><i></i>
         </div>
     </header>
 
+
+    <!-- 01 LOGIN -->
+
     <section>
         <h3><b>01</b> INSTAGRAM LOGIN</h3>
+
         <div class="panel">
 
-            <label for="session">SESSION TOKEN</label>
-            <input id="session" type="password"
-                   autocomplete="off"
-                   placeholder="Session token">
+            <label for="session">SESSION ID</label>
+
+            <input
+                id="session"
+                type="password"
+                autocomplete="off"
+                placeholder="Enter Instagram Session ID"
+            >
 
             <small>Never share your session token.</small>
 
             <div class="actions">
-                <button class="green" id="login" type="button">
+
+                <button
+                    class="green"
+                    id="login"
+                    type="button"
+                >
                     ➜ LOGIN
                 </button>
-                <button class="red" id="logout" type="button">
+
+                <button
+                    class="red"
+                    id="logout"
+                    type="button"
+                >
                     LOGOUT
                 </button>
+
             </div>
 
-            <div id="loginmsg" class="hint" role="status"></div>
+            <div
+                id="loginmsg"
+                class="hint"
+                role="status"
+            ></div>
+
         </div>
     </section>
 
+
+    <!-- 02 GROUP CONFIGURATION -->
+
     <section>
+
         <h3><b>02</b> GROUP CONFIGURATION</h3>
+
         <div class="panel">
 
             <div class="notice">
-                <strong>Group Name Locker</strong><br>
-                Configure a group name monitor.
+                <strong>Group Name Monitor</strong><br>
+                Monitor the selected group's name and compare it
+                with your configured locked name.
             </div>
 
-            <label for="thread">GROUP THREAD ID</label>
-            <input id="thread" placeholder="Enter Thread ID">
 
-            <label for="name">LOCKED GROUP NAME</label>
-            <input id="name" value="GROUP LOCKED">
+            <label for="thread">
+                GROUP THREAD ID
+            </label>
 
-            <label for="interval">CHECK INTERVAL (SECONDS)</label>
-            <input id="interval" type="number"
-                   min="5" max="300" value="5">
+            <input
+                id="thread"
+                type="text"
+                placeholder="Enter Group Thread ID"
+            >
 
-            <label for="current">CURRENT GROUP NAME</label>
-            <input id="current" value="—" disabled>
+
+            <label for="name">
+                LOCKED GROUP NAME
+            </label>
+
+            <input
+                id="name"
+                type="text"
+                value="GROUP LOCKED"
+                maxlength="80"
+            >
+
+
+            <label for="interval">
+                NAME CHECK INTERVAL (SECONDS)
+            </label>
+
+            <input
+                id="interval"
+                type="number"
+                min="1"
+                max="300"
+                value="15"
+            >
+
+
+            <label for="current">
+                CURRENT GROUP NAME
+            </label>
+
+            <input
+                id="current"
+                type="text"
+                value="—"
+                disabled
+            >
+
         </div>
+
     </section>
 
+
+    <!-- 03 MESSAGE PLANNER -->
+
     <section>
+
         <h3><b>03</b> MESSAGE PLANNER</h3>
+
         <div class="panel">
 
             <div class="notice">
-                Prepare messages for groups where recipients
-                have opted in. Preview and copy messages here.
-                Sending is handled manually through Instagram.
+                Prepare different messages for your selected group.
+                Preview and copy messages before manually sending them.
             </div>
 
-            <label for="messageThreads">GROUP THREAD IDS</label>
-            <textarea id="messageThreads" rows="3"
-                placeholder="Enter group IDs"></textarea>
 
-            <label for="messageList">MESSAGES</label>
-            <textarea id="messageList" rows="5"
-                placeholder="Enter messages"></textarea>
+            <label for="messageList">
+                MESSAGES (ONE PER LINE)
+            </label>
+
+            <textarea
+                id="messageList"
+                rows="6"
+                placeholder="Welcome everyone!&#10;How is everyone doing?&#10;Have a great day!"
+            ></textarea>
+
+
+            <label for="messageMode">
+                MESSAGE TYPE
+            </label>
+
+            <select id="messageMode">
+
+                <option value="sequential">
+                    Sequential
+                </option>
+
+                <option value="random">
+                    Random
+                </option>
+
+                <option value="repeat">
+                    Repeat
+                </option>
+
+            </select>
+
 
             <div class="delay-grid">
-                <div>
-                    <label for="minDelay">MINIMUM DELAY</label>
-                    <input id="minDelay" type="number" value="15">
-                </div>
 
                 <div>
-                    <label for="maxDelay">MAXIMUM DELAY</label>
-                    <input id="maxDelay" type="number" value="30">
+
+                    <label for="minDelay">
+                        MINIMUM PREPARATION DELAY
+                    </label>
+
+                    <input
+                        id="minDelay"
+                        type="number"
+                        min="1"
+                        max="3600"
+                        value="15"
+                    >
+
                 </div>
+
+
+                <div>
+
+                    <label for="maxDelay">
+                        MAXIMUM PREPARATION DELAY
+                    </label>
+
+                    <input
+                        id="maxDelay"
+                        type="number"
+                        min="1"
+                        max="3600"
+                        value="30"
+                    >
+
+                </div>
+
             </div>
+
 
             <div class="preview-heading">
+
                 <strong>MESSAGE PREVIEW</strong>
+
                 <span>Updates as you type</span>
+
             </div>
 
-            <div id="queueSummary" class="queue-summary">
-                Enter group IDs and messages to preview.
+
+            <div
+                id="queueSummary"
+                class="queue-summary"
+            >
+                Enter messages to preview.
             </div>
+
 
             <div class="actions">
-                <button class="green" id="previewQueue">
-                    PREVIEW QUEUE
+
+                <button
+                    class="green"
+                    id="previewQueue"
+                    type="button"
+                >
+                    PREVIEW
                 </button>
-                <button id="copyQueue">COPY QUEUE</button>
-                <button id="savePlanner">SAVE SETTINGS</button>
+
+
+                <button
+                    id="copyQueue"
+                    type="button"
+                >
+                    COPY MESSAGES
+                </button>
+
+
+                <button
+                    id="savePlanner"
+                    type="button"
+                >
+                    SAVE SETTINGS
+                </button>
+
             </div>
 
-            <div id="plannerMsg" class="hint"></div>
+
+            <div
+                id="plannerMsg"
+                class="hint"
+                role="status"
+            ></div>
+
         </div>
+
     </section>
 
+
+    <!-- 04 STATUS -->
+
     <section>
+
         <h3><b>04</b> STATUS</h3>
+
         <div class="stats">
-            <div class="stat">
-                <strong id="status">OFF</strong>
-                <span>Monitor Status</span>
-            </div>
 
             <div class="stat">
-                <strong id="account">—</strong>
-                <span>Account</span>
+
+                <strong id="status">OFF</strong>
+
+                <span>Monitor Status</span>
+
             </div>
+
+
+            <div class="stat">
+
+                <strong id="account">—</strong>
+
+                <span>Instagram Account</span>
+
+            </div>
+
         </div>
+
     </section>
 
+
+    <!-- 05 LIVE LOGS -->
+
     <section>
+
         <h3><b>05</b> LIVE LOGS</h3>
-        <div class="logs" id="logs" role="log"
-             aria-live="polite">
+
+        <div
+            class="logs"
+            id="logs"
+            role="log"
+            aria-live="polite"
+        >
             Waiting for activity...
         </div>
+
     </section>
+
+
+    <!-- 06 CONTROLS -->
 
     <section class="final-controls">
+
         <h3><b>06</b> CONTROLS</h3>
+
         <div class="panel control-panel">
-            <strong>GROUP NAME MONITOR</strong>
-            <p>Start or stop the group-name monitor.</p>
+
+            <strong>GROUP MONITOR</strong>
+
+            <p>
+                Start or stop group-name monitoring.
+                Message preparation remains separate.
+            </p>
+
 
             <div class="actions">
-                <button class="green" id="start">
-                    ▶ START
+
+                <button
+                    class="green"
+                    id="start"
+                    type="button"
+                >
+                    ▶ START BOTH
                 </button>
 
-                <button class="red" id="stop">
-                    ■ STOP
+
+                <button
+                    class="red"
+                    id="stop"
+                    type="button"
+                >
+                    ■ STOP BOTH
                 </button>
+
             </div>
+
         </div>
+
     </section>
+
+
+    <!-- FOOTER -->
 
     <footer>
         INSTA BOT · INSTAGRAM DASHBOARD
@@ -166,6 +383,8 @@
 
 </main>
 
-<script src="/static/app.js?v=4" defer></script>
+
+<script src="/static/app.js?v=5" defer></script>
+
 </body>
 </html>
