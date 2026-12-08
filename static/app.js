@@ -2,235 +2,198 @@
 document.addEventListener("DOMContentLoaded", () => {
     const $ = (id) => document.getElementById(id);
 
-    const logs = $("logs");
-    const status = $("status");
-    let monitorRunning = false;
+    const loginBtn = $("loginBtn");
+    const logoutBtn = $("logoutBtn");
+    const sessionInput = $("sessionId");
+    const statusText = $("connectionStatus");
+    const usernameText = $("username");
 
-    function addLog(message, type = "INFO") {
-        const time = new Date().toLocaleTimeString();
+    const startBtn = $("startBtn");
+    const stopBtn = $("stopBtn");
+    const logsContainer = $("logs");
+
+    let isRunning = false;
+    let logTimer = null;
+
+    // ------------------------------------------------
+    // HELPERS
+    // ------------------------------------------------
+
+    function addLog(message, type = "info") {
+        if (!logsContainer) return;
 
         const line = document.createElement("div");
-        line.textContent = `[${time}] [${type}] ${message}`;
+        line.className = `log-entry ${type}`;
+        line.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
 
-        logs.appendChild(line);
-        logs.scrollTop = logs.scrollHeight;
+        logsContainer.appendChild(line);
+        logsContainer.scrollTop = logsContainer.scrollHeight;
     }
 
-    function getGroups() {
-        return $("messageThreads").value
-            .split(/[\n,]+/)
-            .map(x => x.trim())
-            .filter(Boolean);
-    }
-
-    function getMessages() {
-        return $("messageList").value
-            .split("\n")
-            .map(x => x.trim())
-            .filter(Boolean);
-    }
-
-    function updatePreview() {
-        const groups = getGroups();
-        const messages = getMessages();
-
-        const min = Number($("minDelay").value);
-        const max = Number($("maxDelay").value);
-
-        if (!groups.length || !messages.length) {
-            $("queueSummary").textContent =
-                "Enter group IDs and messages to preview.";
-            return;
+    function setConnectionStatus(connected, username = "") {
+        if (statusText) {
+            statusText.textContent = connected ? "Connected" : "Disconnected";
+            statusText.classList.toggle("connected", connected);
+            statusText.classList.toggle("disconnected", !connected);
         }
 
-        let output = "";
+        if (usernameText) {
+            usernameText.textContent = connected ? `@${username}` : "Not connected";
+        }
 
-        output += `Groups: ${groups.length}\n`;
-        output += `Messages: ${messages.length}\n`;
-        output += `Delay range: ${min}-${max} seconds\n\n`;
+        if (loginBtn) loginBtn.disabled = connected;
+        if (logoutBtn) logoutBtn.disabled = !connected;
+    }
 
-        groups.forEach((group, index) => {
-            output += `GROUP ${index + 1}\n`;
-            output += `Thread ID: ${group}\n`;
-
-            messages.forEach((message, i) => {
-                output += `Message ${i + 1}: ${message}\n`;
-            });
-
-            output += "\n";
+    async function apiRequest(url, options = {}) {
+        const response = await fetch(url, {
+            credentials: "same-origin",
+            ...options,
+            headers: {
+                "Content-Type": "application/json",
+                ...(options.headers || {})
+            }
         });
 
-        $("queueSummary").textContent = output;
+        const data = await response.json();
 
-        addLog(
-            `Preview updated: ${groups.length} groups, ${messages.length} messages`
-        );
-    }
-
-    // Message preview
-    $("previewQueue").addEventListener("click", () => {
-        updatePreview();
-        $("plannerMsg").textContent =
-            "Message preview updated successfully.";
-    });
-
-    // Copy queue
-    $("copyQueue").addEventListener("click", async () => {
-        const content = $("queueSummary").textContent;
-
-        if (!getGroups().length || !getMessages().length) {
-            $("plannerMsg").textContent =
-                "Enter groups and messages first.";
-            return;
+        if (!response.ok) {
+            throw new Error(data.message || "Request failed.");
         }
 
+        return data;
+    }
+
+    // ------------------------------------------------
+    // LOGIN
+    // ------------------------------------------------
+
+    if (loginBtn) {
+        loginBtn.addEventListener("click", async () => {
+            const sessionid = sessionInput?.value.trim();
+
+            if (!sessionid) {
+                addLog("Please enter your Instagram Session ID.", "error");
+                return;
+            }
+
+            loginBtn.disabled = true;
+            loginBtn.textContent = "Connecting...";
+
+            try {
+                const data = await apiRequest("/api/login", {
+                    method: "POST",
+                    body: JSON.stringify({ sessionid })
+                });
+
+                setConnectionStatus(true, data.username);
+                addLog(`Instagram connected: @${data.username}`, "success");
+
+                if (sessionInput) sessionInput.value = "";
+
+            } catch (error) {
+                addLog(error.message, "error");
+                setConnectionStatus(false);
+
+            } finally {
+                loginBtn.disabled = false;
+                loginBtn.textContent = "Connect";
+            }
+        });
+    }
+
+    // ------------------------------------------------
+    // LOGOUT
+    // ------------------------------------------------
+
+    if (logoutBtn) {
+        logoutBtn.addEventListener("click", async () => {
+            logoutBtn.disabled = true;
+
+            try {
+                const data = await apiRequest("/api/logout", {
+                    method: "POST",
+                    body: JSON.stringify({})
+                });
+
+                setConnectionStatus(false);
+                addLog(data.message, "info");
+
+            } catch (error) {
+                addLog(error.message, "error");
+                logoutBtn.disabled = false;
+            }
+        });
+    }
+
+    // ------------------------------------------------
+    // CHECK LOGIN STATUS
+    // ------------------------------------------------
+
+    async function checkStatus() {
         try {
-            await navigator.clipboard.writeText(content);
+            const data = await apiRequest("/api/status");
 
-            $("plannerMsg").textContent =
-                "Queue copied successfully.";
-
-            addLog("Message queue copied to clipboard", "SUCCESS");
+            if (data.logged_in) {
+                setConnectionStatus(true, data.username);
+            } else {
+                setConnectionStatus(false);
+            }
         } catch (error) {
-            $("plannerMsg").textContent =
-                "Clipboard access unavailable. Copy the preview manually.";
-
-            addLog("Clipboard access unavailable", "WARNING");
+            addLog("Unable to check account status.", "error");
         }
-    });
-
-    // Save planner settings locally
-    $("savePlanner").addEventListener("click", () => {
-        const settings = {
-            threads: $("messageThreads").value,
-            messages: $("messageList").value,
-            minDelay: $("minDelay").value,
-            maxDelay: $("maxDelay").value
-        };
-
-        try {
-            localStorage.setItem(
-                "instabot_planner",
-                JSON.stringify(settings)
-            );
-
-            $("plannerMsg").textContent =
-                "Planner settings saved in this browser.";
-
-            addLog("Planner settings saved", "SUCCESS");
-        } catch (error) {
-            $("plannerMsg").textContent =
-                "Could not save planner settings.";
-        }
-    });
-
-    // Restore saved settings
-    try {
-        const saved = localStorage.getItem("instabot_planner");
-
-        if (saved) {
-            const settings = JSON.parse(saved);
-
-            $("messageThreads").value = settings.threads || "";
-            $("messageList").value = settings.messages || "";
-            $("minDelay").value = settings.minDelay || 15;
-            $("maxDelay").value = settings.maxDelay || 30;
-
-            addLog("Saved planner settings restored");
-            updatePreview();
-        }
-    } catch (error) {
-        addLog("Unable to restore saved settings", "WARNING");
     }
 
-    // Live preview while typing
-    [
-        "messageThreads",
-        "messageList",
-        "minDelay",
-        "maxDelay"
-    ].forEach(id => {
-        $(id).addEventListener("input", updatePreview);
-    });
+    // ------------------------------------------------
+    // START / STOP DASHBOARD MONITOR
+    // ------------------------------------------------
 
-    // Validate delay range
-    function validateDelay() {
-        const min = Number($("minDelay").value);
-        const max = Number($("maxDelay").value);
+    function startMonitor() {
+        if (isRunning) return;
 
-        if (
-            !Number.isFinite(min) ||
-            !Number.isFinite(max) ||
-            min < 1 ||
-            max < min
-        ) {
-            $("plannerMsg").textContent =
-                "Please enter a valid delay range.";
-            return false;
-        }
+        isRunning = true;
 
-        return true;
+        if (startBtn) startBtn.disabled = true;
+        if (stopBtn) stopBtn.disabled = false;
+
+        addLog("Dashboard monitor started.", "success");
+
+        logTimer = setInterval(() => {
+            addLog("Dashboard is running.");
+        }, 10000);
     }
 
-    // Start monitor interface
-    $("start").addEventListener("click", () => {
-        if (monitorRunning) {
-            addLog("Monitor is already running", "WARNING");
-            return;
+    function stopMonitor() {
+        if (!isRunning) return;
+
+        isRunning = false;
+
+        if (logTimer) {
+            clearInterval(logTimer);
+            logTimer = null;
         }
 
-        if (!$("thread").value.trim()) {
-            addLog("Enter a group thread ID first", "WARNING");
-            return;
-        }
+        if (startBtn) startBtn.disabled = false;
+        if (stopBtn) stopBtn.disabled = true;
 
-        if (!$("name").value.trim()) {
-            addLog("Enter a locked group name", "WARNING");
-            return;
-        }
+        addLog("Dashboard monitor stopped.", "info");
+    }
 
-        if (!validateDelay()) return;
+    if (startBtn) {
+        startBtn.addEventListener("click", startMonitor);
+    }
 
-        monitorRunning = true;
-        status.textContent = "ON";
+    if (stopBtn) {
+        stopBtn.addEventListener("click", stopMonitor);
+        stopBtn.disabled = true;
+    }
 
-        addLog("Monitor interface started", "SUCCESS");
-        addLog("Backend monitoring is not configured yet");
-    });
+    // ------------------------------------------------
+    // INITIALIZE
+    // ------------------------------------------------
 
-    // Stop monitor interface
-    $("stop").addEventListener("click", () => {
-        if (!monitorRunning) {
-            addLog("Monitor is already stopped", "WARNING");
-            return;
-        }
+    setConnectionStatus(false);
+    checkStatus();
 
-        monitorRunning = false;
-        status.textContent = "OFF";
-
-        addLog("Monitor interface stopped", "SUCCESS");
-    });
-
-    // Login placeholder
-    $("login").addEventListener("click", () => {
-        $("loginmsg").textContent =
-            "Instagram authentication backend is not configured.";
-
-        addLog("Authentication unavailable", "WARNING");
-    });
-
-    $("logout").addEventListener("click", () => {
-        $("loginmsg").textContent =
-            "No authenticated session is active.";
-
-        addLog("Logout requested");
-    });
-
-    // Initial dashboard state
-    status.textContent = "OFF";
-    $("account").textContent = "—";
-
-    addLog("INSTA BOT dashboard initialized", "SUCCESS");
-    addLog("Waiting for user activity");
-
+    addLog("INSTA BOT dashboard initialized.", "success");
 });
