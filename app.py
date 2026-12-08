@@ -15,9 +15,7 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 DATA_FILE = Path(os.environ.get("CONFIG_FILE", "config.json"))
 
-# Planner limits
-MAX_MESSAGES_PER_CYCLE = 5
-MAX_CYCLES = 10
+MESSAGES_PER_CYCLE = 5
 
 state_lock = threading.RLock()
 client_lock = threading.RLock()
@@ -115,7 +113,9 @@ def load_config():
                 state["planner"].update(planner)
 
     except Exception as exc:
-        logging.exception("Config load failed: %s", exc)
+        logging.exception(
+            "Config load failed: %s", exc
+        )
 
 
 # -------------------------------
@@ -135,6 +135,7 @@ def stop_monitor():
     global monitor_thread
 
     monitor_stop.set()
+
     thread = monitor_thread
 
     if (
@@ -152,6 +153,7 @@ def stop_sender():
     global sender_thread
 
     sender_stop.set()
+
     thread = sender_thread
 
     if (
@@ -237,7 +239,7 @@ def monitor_worker():
 
 
 # -------------------------------
-# LOCAL MESSAGE CYCLE PLANNER
+# INFINITE FIVE-MESSAGE PLANNER
 # -------------------------------
 
 def sender_worker(
@@ -245,40 +247,35 @@ def sender_worker(
     mode,
     min_delay,
     max_delay,
-    thread_id,
-    max_cycles=MAX_CYCLES
+    thread_id
 ):
     cycle = 0
     processed = 0
 
-    log(
-        f"Planner started. "
-        f"Maximum {MAX_MESSAGES_PER_CYCLE} messages per cycle."
-    )
+    log("Infinite five-message planner started.")
 
     try:
-        while (
-            not sender_stop.is_set()
-            and cycle < max_cycles
-        ):
+        while not sender_stop.is_set():
 
             cycle += 1
+
+            # Prepare a new cycle
             queue = list(messages)
 
             if mode == "random":
                 random.shuffle(queue)
 
-            queue = queue[:MAX_MESSAGES_PER_CYCLE]
+            # Five messages per cycle
+            queue = queue[:5]
 
-            log(
-                f"Starting cycle {cycle}/{max_cycles}"
-            )
+            log(f"Starting cycle #{cycle}")
 
             for index, message in enumerate(queue, start=1):
 
                 if sender_stop.is_set():
                     break
 
+                # Local planning only; no Instagram transmission
                 processed += 1
 
                 log(
@@ -287,6 +284,7 @@ def sender_worker(
                     f"Total planned: {processed}"
                 )
 
+                # Wait between planned messages
                 if index < len(queue):
 
                     delay = random.randint(
@@ -302,14 +300,8 @@ def sender_worker(
             if sender_stop.is_set():
                 break
 
-        if cycle >= max_cycles:
-            log("Maximum cycle limit reached.")
-
-        if sender_stop.is_set():
-            log("Planner manually stopped.")
-
         log(
-            f"Planner finished. "
+            f"Planner stopped. "
             f"Cycles: {cycle}, "
             f"Messages planned: {processed}"
         )
@@ -358,6 +350,7 @@ def api_login():
 
     try:
         new_client = Client()
+
         new_client.login_by_sessionid(session_id)
 
         username = new_client.username or "Connected"
@@ -426,9 +419,7 @@ def api_get_config():
             "thread_id": state["thread_id"],
             "locked_name": state["locked_name"],
             "interval": state["interval"],
-            "planner": state["planner"],
-            "max_messages_per_cycle": MAX_MESSAGES_PER_CYCLE,
-            "max_cycles": MAX_CYCLES
+            "planner": state["planner"]
         })
 
 
@@ -442,7 +433,9 @@ def api_save_config():
     data = request.get_json(silent=True) or {}
 
     try:
-        interval = int(data.get("interval", 15))
+        interval = int(
+            data.get("interval", 15)
+        )
 
         if not 1 <= interval <= 300:
             raise ValueError(
@@ -461,6 +454,7 @@ def api_save_config():
             state["interval"] = interval
 
         save_config()
+
         log("Group settings saved.")
 
         return jsonify({"ok": True})
@@ -501,10 +495,17 @@ def api_save_planner():
         }), 400
 
     try:
-        min_delay = int(data.get("min_delay", 6))
-        max_delay = int(data.get("max_delay", 7))
+        min_delay = int(
+            data.get("min_delay", 6)
+        )
 
-        if not 1 <= min_delay <= max_delay <= 3600:
+        max_delay = int(
+            data.get("max_delay", 7)
+        )
+
+        if not (
+            1 <= min_delay <= max_delay <= 3600
+        ):
             raise ValueError(
                 "Delays must be 1–3600 seconds."
             )
@@ -519,12 +520,14 @@ def api_save_planner():
 
         save_config()
 
-        log(f"Planner saved ({len(messages)} messages).")
+        log(
+            f"Planner saved ({len(messages)} messages)."
+        )
 
         return jsonify({
             "ok": True,
             "count": len(messages),
-            "messages_per_cycle": MAX_MESSAGES_PER_CYCLE
+            "messages_per_cycle": 5
         })
 
     except Exception as exc:
@@ -559,7 +562,6 @@ def api_send_start():
             )
 
     with state_lock:
-        thread_id = state["thread_id"].strip()
         planner = dict(state["planner"])
 
     if not messages:
@@ -568,9 +570,18 @@ def api_send_start():
             "error": "There are no messages."
         }), 400
 
-    mode = planner.get("message_type", "sequential")
-    min_delay = int(planner.get("min_delay", 6))
-    max_delay = int(planner.get("max_delay", 7))
+    mode = planner.get(
+        "message_type",
+        "sequential"
+    )
+
+    min_delay = int(
+        planner.get("min_delay", 6)
+    )
+
+    max_delay = int(
+        planner.get("max_delay", 7)
+    )
 
     if mode not in ("random", "sequential"):
         return jsonify({
@@ -604,8 +615,7 @@ def api_send_start():
                 mode,
                 min_delay,
                 max_delay,
-                thread_id,
-                MAX_CYCLES
+                ""
             ),
             daemon=True
         )
@@ -615,8 +625,8 @@ def api_send_start():
     return jsonify({
         "ok": True,
         "count": len(messages),
-        "messages_per_cycle": MAX_MESSAGES_PER_CYCLE,
-        "max_cycles": MAX_CYCLES
+        "messages_per_cycle": 5,
+        "mode": mode
     })
 
 
@@ -628,6 +638,7 @@ def api_send_start():
 def api_send_stop():
 
     stop_sender()
+
     log("Planner stop requested.")
 
     return jsonify({"ok": True})
@@ -648,7 +659,10 @@ def api_start():
         }), 400
 
     with state_lock:
-        if not state["thread_id"] or not state["locked_name"]:
+        if (
+            not state["thread_id"]
+            or not state["locked_name"]
+        ):
             return jsonify({
                 "ok": False,
                 "error": "Save group settings first."
