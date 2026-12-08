@@ -29,7 +29,7 @@
 
         <div class="panel">
 
-            <label>SESSION ID</label>
+            <label for="sessionId">SESSION ID</label>
 
             <input
                 type="password"
@@ -41,6 +41,7 @@
             <small>Never share your session token.</small>
 
             <div class="button-row">
+
                 <button class="btn success" id="loginBtn">
                     ➜ LOGIN
                 </button>
@@ -48,6 +49,7 @@
                 <button class="btn danger" id="logoutBtn">
                     LOGOUT
                 </button>
+
             </div>
 
             <p id="loginStatus" class="status-text">
@@ -73,7 +75,7 @@
                 </p>
             </div>
 
-            <label>GROUP THREAD ID</label>
+            <label for="threadId">GROUP THREAD ID</label>
 
             <input
                 type="text"
@@ -81,7 +83,7 @@
                 placeholder="Enter Group Thread ID"
             >
 
-            <label>LOCKED GROUP NAME</label>
+            <label for="lockedName">LOCKED GROUP NAME</label>
 
             <input
                 type="text"
@@ -89,7 +91,7 @@
                 placeholder="Enter Locked Group Name"
             >
 
-            <label>NAME CHECK INTERVAL (SECONDS)</label>
+            <label for="interval">NAME CHECK INTERVAL (SECONDS)</label>
 
             <input
                 type="number"
@@ -105,8 +107,10 @@
                 —
             </div>
 
-            <button class="btn success full-width"
-                    id="saveConfigBtn">
+            <button
+                class="btn success full-width"
+                id="saveConfigBtn"
+            >
                 SAVE GROUP SETTINGS
             </button>
 
@@ -124,12 +128,12 @@
             <div class="info-box">
                 <strong>Message Planner</strong>
                 <p>
-                    Prepare different messages for your selected group.
-                    Preview and copy messages before manually sending them.
+                    Prepare messages for your selected group.
+                    Preview, save and copy messages before sending.
                 </p>
             </div>
 
-            <label>MESSAGES (ONE PER LINE)</label>
+            <label for="messages">MESSAGES (ONE PER LINE)</label>
 
             <textarea
                 id="messages"
@@ -137,7 +141,7 @@
                 placeholder="Hello everyone!&#10;How are you all?&#10;Good morning!&#10;Have a great day!"
             ></textarea>
 
-            <label>MESSAGE TYPE</label>
+            <label for="messageType">MESSAGE TYPE</label>
 
             <select id="messageType">
                 <option value="random">Random</option>
@@ -147,7 +151,9 @@
             <div class="two-column">
 
                 <div>
-                    <label>MINIMUM PREPARATION DELAY</label>
+                    <label for="minDelay">
+                        MINIMUM DELAY (SECONDS)
+                    </label>
 
                     <input
                         type="number"
@@ -159,7 +165,9 @@
                 </div>
 
                 <div>
-                    <label>MAXIMUM PREPARATION DELAY</label>
+                    <label for="maxDelay">
+                        MAXIMUM DELAY (SECONDS)
+                    </label>
 
                     <input
                         type="number"
@@ -203,10 +211,60 @@
     </section>
 
 
-    <!-- 04 STATUS -->
+    <!-- 04 MESSAGE SENDER -->
     <section class="section">
 
-        <h2><span>04</span> STATUS</h2>
+        <h2><span>04</span> MESSAGE SENDER</h2>
+
+        <div class="panel">
+
+            <div class="info-box">
+                <strong>Confirmed Batch Sending</strong>
+
+                <p>
+                    Review your messages before sending them
+                    to the configured Instagram group.
+                </p>
+
+                <p>
+                    Each batch requires your confirmation and
+                    can contain a maximum of five messages.
+                </p>
+            </div>
+
+            <label>MESSAGES IN THIS BATCH</label>
+
+            <div
+                class="preview-box"
+                id="sendBatchPreview"
+            >
+                Save your planner messages to prepare a batch.
+            </div>
+
+            <p id="senderStatus" class="status-text">
+                Sender idle.
+            </p>
+
+            <div class="button-row">
+
+                <button class="btn success" id="sendBatchBtn">
+                    ▶ SEND BATCH
+                </button>
+
+                <button class="btn danger" id="stopSenderBtn">
+                    ■ STOP SENDER
+                </button>
+
+            </div>
+
+        </div>
+    </section>
+
+
+    <!-- 05 STATUS -->
+    <section class="section">
+
+        <h2><span>05</span> STATUS</h2>
 
         <div class="status-grid">
 
@@ -225,10 +283,10 @@
     </section>
 
 
-    <!-- 05 LIVE LOGS -->
+    <!-- 06 LIVE LOGS -->
     <section class="section">
 
-        <h2><span>05</span> LIVE LOGS</h2>
+        <h2><span>06</span> LIVE LOGS</h2>
 
         <div class="panel log-panel">
 
@@ -236,20 +294,21 @@
                 <p>Waiting for activity...</p>
             </div>
 
-            <button class="btn secondary full-width"
-                    id="clearLogsBtn">
+            <button
+                class="btn secondary full-width"
+                id="clearLogsBtn"
+            >
                 CLEAR DISPLAYED LOGS
             </button>
 
         </div>
-
     </section>
 
 
-    <!-- 06 CONTROLS -->
+    <!-- 07 CONTROLS -->
     <section class="section">
 
-        <h2><span>06</span> CONTROLS</h2>
+        <h2><span>07</span> CONTROLS</h2>
 
         <div class="panel">
 
@@ -257,7 +316,7 @@
 
             <p class="description">
                 Start or stop group-name monitoring.
-                Message preparation remains separate.
+                Message sending has separate controls above.
             </p>
 
             <div class="button-row">
@@ -276,6 +335,7 @@
     </section>
 
 
+    <!-- FOOTER -->
     <footer>
         INSTA BOT • GROUP DASHBOARD
     </footer>
@@ -283,6 +343,7 @@
 </div>
 
 
+<!-- JAVASCRIPT -->
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 
 </body>
