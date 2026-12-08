@@ -6,7 +6,6 @@ document.addEventListener("DOMContentLoaded", () => {
         loggedIn: false,
         username: "",
         monitorRunning: false,
-        monitorTimer: null,
         currentQueue: [],
         currentIndex: 0
     };
@@ -25,8 +24,12 @@ document.addEventListener("DOMContentLoaded", () => {
         copy: $("copyQueue"),
         save: $("savePlanner"),
         plannerMsg: $("plannerMsg"),
-        queueSummary: $("queueSummary")
+        queueSummary: $("queueSummary"),
+        groupMsg: $("groupMsg"),
+        current: $("current")
     };
+
+    // LOGGING
 
     function log(message) {
         if (!els.logs) return;
@@ -40,8 +43,15 @@ document.addEventListener("DOMContentLoaded", () => {
             `[${new Date().toLocaleTimeString()}] ${message}`;
 
         els.logs.appendChild(entry);
+
+        while (els.logs.children.length > 200) {
+            els.logs.removeChild(els.logs.firstChild);
+        }
+
         els.logs.scrollTop = els.logs.scrollHeight;
     }
+
+    // ACCOUNT STATUS
 
     function setAccount(connected, username = "") {
         state.loggedIn = connected;
@@ -71,6 +81,8 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    // API
+
     async function api(url, options = {}) {
         const response = await fetch(url, {
             credentials: "same-origin",
@@ -97,18 +109,20 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // LOGIN
+    // The current Flask backend intentionally returns 501
+    // because unsupported session-cookie login is disabled.
 
     els.login?.addEventListener("click", async () => {
         const sessionid = els.session?.value.trim();
 
         if (!sessionid) {
             els.loginmsg.textContent =
-                "Enter your Session ID first.";
+                "Enter your credentials first.";
             return;
         }
 
         els.login.disabled = true;
-        els.loginmsg.textContent = "Connecting...";
+        els.loginmsg.textContent = "Checking connection...";
 
         try {
             const data = await api("/api/login", {
@@ -116,21 +130,20 @@ document.addEventListener("DOMContentLoaded", () => {
                 body: JSON.stringify({ sessionid })
             });
 
-            setAccount(true, data.username || "Instagram");
+            setAccount(
+                Boolean(data.logged_in || data.success),
+                data.username || ""
+            );
 
-            els.loginmsg.textContent =
-                data.message || "Connected successfully.";
-
+            els.loginmsg.textContent = data.message || "Connected.";
             if (els.session) els.session.value = "";
 
-            log("Account connected.");
+            log("Login request completed.");
         } catch (error) {
             els.loginmsg.textContent = error.message;
-            log("Login failed: " + error.message);
+            log("Login unavailable: " + error.message);
         } finally {
-            if (els.login) {
-                els.login.disabled = state.loggedIn;
-            }
+            els.login.disabled = state.loggedIn;
         }
     });
 
@@ -146,9 +159,7 @@ document.addEventListener("DOMContentLoaded", () => {
             });
 
             setAccount(false);
-            els.loginmsg.textContent =
-                data.message || "Disconnected.";
-
+            els.loginmsg.textContent = data.message;
             log("Account disconnected.");
         } catch (error) {
             els.loginmsg.textContent = error.message;
@@ -167,11 +178,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 data.username || ""
             );
         } catch (error) {
-            log("Status check failed: " + error.message);
+            log("Status check failed.");
         }
     }
 
-    // MESSAGE QUEUE
+    // MESSAGE PLANNER
 
     function buildQueue() {
         const threads = $("messageThreads")?.value
@@ -184,40 +195,75 @@ document.addEventListener("DOMContentLoaded", () => {
             .map(v => v.trim())
             .filter(Boolean) || [];
 
+        const mode = $("messageMode")?.value || "sequential";
+
         state.currentQueue = [];
 
-        if (!threads.length || !messages.length) {
-            if (els.queueSummary) {
-                els.queueSummary.textContent =
-                    "Enter group IDs and messages to preview.";
-            }
+        if (!messages.length) {
+            els.queueSummary.textContent =
+                "Enter messages to preview.";
             return;
         }
 
-        threads.forEach((thread, index) => {
-            state.currentQueue.push({
-                thread,
-                message: messages[index % messages.length]
-            });
-        });
-
-        if (els.queueSummary) {
+        if (!threads.length) {
             els.queueSummary.textContent =
-                state.currentQueue.map((item, index) =>
-                    `${index + 1}. Group: ${item.thread}\n` +
-                    `Message: ${item.message}`
-                ).join("\n\n");
+                "Enter at least one group Thread ID.";
+            return;
         }
+
+        const count = mode === "repeat"
+            ? threads.length
+            : threads.length;
+
+        for (let i = 0; i < count; i++) {
+            let message;
+
+            if (mode === "random") {
+                message = messages[
+                    Math.floor(Math.random() * messages.length)
+                ];
+            } else {
+                message = messages[i % messages.length];
+            }
+
+            state.currentQueue.push({
+                thread: threads[i],
+                message,
+                position: i + 1
+            });
+        }
+
+        const min = Number($("minDelay")?.value);
+        const max = Number($("maxDelay")?.value);
+
+        els.queueSummary.textContent =
+            `Mode: ${mode.toUpperCase()}\n` +
+            `Prepared items: ${state.currentQueue.length}\n` +
+            `Preparation interval: ${min}-${max} seconds\n\n` +
+            state.currentQueue.map(item =>
+                `${item.position}. Group: ${item.thread}\n` +
+                `Message: ${item.message}`
+            ).join("\n\n");
     }
 
     els.preview?.addEventListener("click", () => {
-        buildQueue();
-        els.plannerMsg.textContent = "Preview updated.";
-        log("Queue preview generated.");
+        try {
+            getSettings();
+            buildQueue();
+
+            els.plannerMsg.textContent = "Preview updated.";
+            log("Message preview generated.");
+        } catch (error) {
+            els.plannerMsg.textContent = error.message;
+        }
     });
 
-    $("messageThreads")?.addEventListener("input", buildQueue);
-    $("messageList")?.addEventListener("input", buildQueue);
+    ["messageThreads", "messageList", "messageMode"].forEach(id => {
+        $(id)?.addEventListener("input", buildQueue);
+        $(id)?.addEventListener("change", buildQueue);
+    });
+
+    // COPY
 
     els.copy?.addEventListener("click", async () => {
         buildQueue();
@@ -233,31 +279,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
         try {
             await navigator.clipboard.writeText(text);
-            els.plannerMsg.textContent = "Copied successfully.";
+            els.plannerMsg.textContent = "Messages copied.";
+            log("Messages copied to clipboard.");
         } catch {
-            els.plannerMsg.textContent = "Clipboard unavailable.";
+            els.plannerMsg.textContent =
+                "Clipboard unavailable. Copy the preview manually.";
         }
     });
 
-    // SETTINGS
+    // SETTINGS VALIDATION
 
     function getSettings() {
         const min = Number($("minDelay")?.value);
         const max = Number($("maxDelay")?.value);
         const interval = Number($("interval")?.value);
 
-        if (!Number.isFinite(min) || min < 1 ||
-            !Number.isFinite(max) || max < min) {
-            throw new Error("Invalid minimum or maximum delay.");
+        if (!Number.isFinite(min) || min < 1 || min > 3600) {
+            throw new Error("Minimum delay must be 1-3600 seconds.");
         }
 
-        if (!Number.isFinite(interval) || interval < 1) {
-            throw new Error("Monitor interval must be at least 1 second.");
+        if (!Number.isFinite(max) || max < min || max > 3600) {
+            throw new Error("Maximum delay must be greater than or equal to minimum.");
+        }
+
+        if (!Number.isFinite(interval) || interval < 1 || interval > 300) {
+            throw new Error("Monitor interval must be 1-300 seconds.");
         }
 
         return {
             threads: $("messageThreads")?.value || "",
             messages: $("messageList")?.value || "",
+            mode: $("messageMode")?.value || "sequential",
             minDelay: min,
             maxDelay: max,
             thread: $("thread")?.value || "",
@@ -265,6 +317,8 @@ document.addEventListener("DOMContentLoaded", () => {
             interval
         };
     }
+
+    // SAVE SETTINGS
 
     els.save?.addEventListener("click", () => {
         try {
@@ -275,12 +329,21 @@ document.addEventListener("DOMContentLoaded", () => {
                 JSON.stringify(settings)
             );
 
-            els.plannerMsg.textContent = "Settings saved.";
-            log("Settings saved.");
+            els.plannerMsg.textContent =
+                "All planner settings saved.";
+
+            if (els.groupMsg) {
+                els.groupMsg.textContent =
+                    "Group configuration saved locally.";
+            }
+
+            log("Planner and group settings saved.");
         } catch (error) {
             els.plannerMsg.textContent = error.message;
         }
     });
+
+    // LOAD SETTINGS
 
     function loadSettings() {
         try {
@@ -288,16 +351,19 @@ document.addEventListener("DOMContentLoaded", () => {
                 localStorage.getItem("instaBotPlanner") || "{}"
             );
 
-            Object.entries({
+            const fields = {
                 messageThreads: "threads",
                 messageList: "messages",
+                messageMode: "mode",
                 minDelay: "minDelay",
                 maxDelay: "maxDelay",
                 thread: "thread",
                 name: "name",
                 interval: "interval"
-            }).forEach(([elementId, key]) => {
-                const element = $(elementId);
+            };
+
+            Object.entries(fields).forEach(([id, key]) => {
+                const element = $(id);
 
                 if (element && settings[key] !== undefined) {
                     element.value = settings[key];
@@ -305,34 +371,44 @@ document.addEventListener("DOMContentLoaded", () => {
             });
 
             buildQueue();
-        } catch (error) {
-            log("Settings loading failed.");
+        } catch {
+            log("Could not load saved settings.");
         }
     }
 
-    // MONITOR CONTROL
-    // This is a local dashboard monitor, not an Instagram
-    // group-monitoring or messaging integration.
+    // LOCAL DASHBOARD MONITOR
 
     els.start?.addEventListener("click", () => {
         if (state.monitorRunning) return;
 
+        const thread = $("thread")?.value.trim();
+        const name = $("name")?.value.trim();
+
+        if (!thread || !name) {
+            els.groupMsg.textContent =
+                "Enter a Thread ID and locked group name first.";
+            return;
+        }
+
         state.monitorRunning = true;
         updateStatus();
 
-        log("Dashboard monitor started.");
+        els.groupMsg.textContent =
+            "Local monitor active. Instagram group data is not connected.";
+
+        log("Local dashboard monitor started.");
     });
 
     els.stop?.addEventListener("click", () => {
         state.monitorRunning = false;
 
-        if (state.monitorTimer) {
-            clearInterval(state.monitorTimer);
-            state.monitorTimer = null;
+        updateStatus();
+
+        if (els.groupMsg) {
+            els.groupMsg.textContent = "Monitor stopped.";
         }
 
-        updateStatus();
-        log("Dashboard monitor stopped.");
+        log("Local dashboard monitor stopped.");
     });
 
     // INITIALIZE
