@@ -107,7 +107,8 @@ label {
 }
 
 input,
-textarea {
+textarea,
+select {
     width: 100%;
     background: var(--input);
     color: white;
@@ -116,11 +117,12 @@ textarea {
     padding: 13px;
     font-size: 14px;
     outline: none;
-    transition: 0.2s;
+    transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 input:focus,
-textarea:focus {
+textarea:focus,
+select:focus {
     border-color: var(--cyan);
     box-shadow: 0 0 10px #00e5ff50;
 }
@@ -134,6 +136,15 @@ textarea {
     resize: vertical;
     min-height: 85px;
     line-height: 1.5;
+}
+
+select {
+    cursor: pointer;
+}
+
+select option {
+    background: var(--panel);
+    color: white;
 }
 
 small {
@@ -175,13 +186,18 @@ button {
     transition: 0.2s;
 }
 
-button:hover {
+button:hover:not(:disabled) {
     filter: brightness(1.2);
     transform: translateY(-2px);
 }
 
-button:active {
+button:active:not(:disabled) {
     transform: scale(0.98);
+}
+
+button:focus-visible {
+    outline: 2px solid var(--cyan);
+    outline-offset: 3px;
 }
 
 button:disabled {
@@ -207,6 +223,7 @@ button:disabled {
     font-size: 12px;
     margin-top: 12px;
     line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 
 .delay-grid {
@@ -238,6 +255,8 @@ button:disabled {
     line-height: 1.7;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
+    max-height: 350px;
+    overflow-y: auto;
 }
 
 .stats {
@@ -252,6 +271,7 @@ button:disabled {
     border-radius: 12px;
     padding: 20px 12px;
     text-align: center;
+    min-width: 0;
 }
 
 .stat strong {
@@ -259,6 +279,7 @@ button:disabled {
     color: var(--green);
     font-size: 22px;
     margin-bottom: 8px;
+    overflow-wrap: anywhere;
 }
 
 .stat span {
@@ -288,6 +309,7 @@ button:disabled {
     color: var(--muted);
     font-size: 12px;
     margin-top: 8px;
+    line-height: 1.6;
 }
 
 .final-controls {
@@ -337,5 +359,14 @@ footer {
 
     .preview-heading {
         flex-direction: column;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        scroll-behavior: auto !important;
+        transition: none !important;
     }
 }
