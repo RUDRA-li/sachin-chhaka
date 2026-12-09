@@ -14,7 +14,11 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 DATA_FILE = Path(os.environ.get("CONFIG_FILE", "config.json"))
-MAX_TOTAL_MESSAGES = 100
+while not stop_event.is_set():
+    send_messages()
+
+    if stop_event.wait(delay):
+        break
 
 state_lock = threading.RLock()
 client_lock = threading.RLock()
