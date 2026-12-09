@@ -1,3 +1,4 @@
+
 import os
 import json
 import random
@@ -13,13 +14,6 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 DATA_FILE = Path(os.environ.get("CONFIG_FILE", "config.json"))
-
-# Safety limit for repeated sending
-while not stop_event.is_set():
-    send_messages()
-
-    if stop_event.wait(delay):
-        break
 
 state_lock = threading.RLock()
 client_lock = threading.RLock()
@@ -219,7 +213,7 @@ def monitor_worker():
 
 
 # -------------------------------
-# BOUNDED REPEATED SENDER
+# CONTINUOUS REPEATED SENDER
 # -------------------------------
 
 def sender_worker(
@@ -243,10 +237,8 @@ def sender_worker(
             log("Sender stopped: Instagram disconnected.")
             return
 
-        while (
-            not sender_stop.is_set()
-            and sent < MAX_TOTAL_MESSAGES
-        ):
+        # Repeat cycles until Stop is pressed.
+        while not sender_stop.is_set():
 
             cycle += 1
 
@@ -262,11 +254,6 @@ def sender_worker(
                 if sender_stop.is_set():
                     break
 
-                if sent >= MAX_TOTAL_MESSAGES:
-                    break
-
-                # Do not send duplicate automated campaigns
-                # beyond the configured total-message limit.
                 try:
                     with client_lock:
                         cl.direct_send(
@@ -301,9 +288,6 @@ def sender_worker(
 
             if sender_stop.is_set():
                 break
-
-        if sent >= MAX_TOTAL_MESSAGES:
-            log("Configured message limit reached.")
 
         log(f"Sender finished. Total: {sent}")
 
