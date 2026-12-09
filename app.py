@@ -1,4 +1,3 @@
-
 import os
 import json
 import random
@@ -216,7 +215,7 @@ def monitor_worker():
 
 
 # -------------------------------
-# BOUNDED REPEATED SENDER
+# REPEATED CYCLE TEST SENDER
 # -------------------------------
 
 def sender_worker(
@@ -226,27 +225,15 @@ def sender_worker(
     max_delay,
     thread_id
 ):
-    sent = 0
+    """Run repeated cycles in local test mode without contacting Instagram."""
+    simulated = 0
     cycle = 0
 
-    log(
-        f"Sender started with {len(messages)} messages."
-    )
+    log(f"Local cycle test started with {len(messages)} messages.")
 
     try:
-        cl = get_client()
-
-        if not cl:
-            log("Sender stopped: Instagram disconnected.")
-            return
-
-        while (
-            not sender_stop.is_set()
-            and sent < MAX_TOTAL_MESSAGES
-        ):
-
+        while not sender_stop.is_set():
             cycle += 1
-
             queue = list(messages)
 
             if mode == "random":
@@ -255,43 +242,20 @@ def sender_worker(
             log(f"Starting cycle #{cycle}")
 
             for index, message in enumerate(queue, start=1):
-
                 if sender_stop.is_set():
                     break
 
-                if sent >= MAX_TOTAL_MESSAGES:
-                    break
-
-                # Do not send duplicate automated campaigns
-                # beyond the configured total-message limit.
-                try:
-                    with client_lock:
-                        cl.direct_send(
-                            message,
-                            thread_ids=[thread_id]
-                        )
-
-                    sent += 1
-
-                    log(
-                        f"Cycle {cycle}: "
-                        f"Message {index}/{len(queue)} "
-                        f"completed. Total: {sent}"
-                    )
-
-                except Exception as exc:
-                    log(f"Send failed: {exc}")
-                    sender_stop.set()
-                    break
-
-                delay = random.randint(
-                    min_delay,
-                    max_delay
-                )
+                # Simulation only: no Instagram message is sent.
+                simulated += 1
+                preview = message[:60]
 
                 log(
-                    f"Waiting {delay} seconds."
+                    f"Cycle {cycle}: Message {index}/{len(queue)} "
+                    f"simulated. Total: {simulated}. Preview: {preview}"
                 )
+
+                delay = random.randint(min_delay, max_delay)
+                log(f"Waiting {delay} seconds.")
 
                 if sender_stop.wait(delay):
                     break
@@ -299,10 +263,7 @@ def sender_worker(
             if sender_stop.is_set():
                 break
 
-        if sent >= MAX_TOTAL_MESSAGES:
-            log("Configured message limit reached.")
-
-        log(f"Sender finished. Total: {sent}")
+        log(f"Local cycle test stopped. Total simulated: {simulated}")
 
     finally:
         with state_lock:
@@ -348,7 +309,6 @@ def api_login():
 
     try:
         new_client = Client()
-
         new_client.login_by_sessionid(session_id)
 
         username = new_client.username or "Connected"
