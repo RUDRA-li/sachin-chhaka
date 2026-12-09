@@ -1,3 +1,4 @@
+
 import os
 import json
 import random
@@ -14,7 +15,7 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 DATA_FILE = Path(os.environ.get("CONFIG_FILE", "config.json"))
 
-# Safety limit for repeated sending
+# Maximum messages per run
 MAX_TOTAL_MESSAGES = 100
 
 state_lock = threading.RLock()
@@ -47,6 +48,10 @@ state = {
 }
 
 
+# -------------------------------
+# LOGGING
+# -------------------------------
+
 def log(message):
     entry = {
         "time": datetime.now().strftime("%H:%M:%S"),
@@ -58,6 +63,10 @@ def log(message):
         state["logs"] = state["logs"][-150:]
 
 
+# -------------------------------
+# CONFIGURATION
+# -------------------------------
+
 def save_config():
     with state_lock:
         data = {
@@ -68,12 +77,13 @@ def save_config():
         }
 
     try:
+        DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
         DATA_FILE.write_text(
             json.dumps(data, indent=2),
             encoding="utf-8"
         )
     except Exception as exc:
-        log(f"Could not save config: {exc}")
+        log(f"Config save error: {exc}")
 
 
 def load_config():
@@ -89,12 +99,15 @@ def load_config():
             state["thread_id"] = str(
                 data.get("thread_id", "")
             )
+
             state["locked_name"] = str(
                 data.get("locked_name", "")
             )
+
             state["interval"] = int(
                 data.get("interval", 15)
             )
+
             state["planner"].update(
                 data.get("planner", {})
             )
@@ -103,16 +116,23 @@ def load_config():
         logging.exception("Config load failed: %s", exc)
 
 
+# -------------------------------
+# CLIENT
+# -------------------------------
+
 def get_client():
     with client_lock:
         return client
 
 
+# -------------------------------
+# STOP FUNCTIONS
+# -------------------------------
+
 def stop_monitor():
     global monitor_thread
 
     monitor_stop.set()
-
     thread = monitor_thread
 
     if (
@@ -130,7 +150,6 @@ def stop_sender():
     global sender_thread
 
     sender_stop.set()
-
     thread = sender_thread
 
     if (
@@ -159,6 +178,7 @@ def monitor_worker():
             with state_lock:
                 thread_id = state["thread_id"].strip()
                 locked_name = state["locked_name"]
+
                 interval = max(
                     5,
                     min(300, int(state["interval"]))
@@ -197,10 +217,7 @@ def monitor_worker():
                     log(f"Restored group title: {locked_name}")
 
                 else:
-                    log(
-                        f"Group title checked: "
-                        f"{current or 'unnamed'}"
-                    )
+                    log(f"Group title checked: {current or 'unnamed'}")
 
             except Exception as exc:
                 log(f"Monitor error: {exc}")
@@ -215,7 +232,7 @@ def monitor_worker():
 
 
 # -------------------------------
-# REPEATED CYCLE TEST SENDER
+# REPEATED CYCLE SENDER
 # -------------------------------
 
 def sender_worker(
@@ -225,15 +242,25 @@ def sender_worker(
     max_delay,
     thread_id
 ):
-    """Run repeated cycles in local test mode without contacting Instagram."""
-    simulated = 0
+    sent = 0
     cycle = 0
 
-    log(f"Local cycle test started with {len(messages)} messages.")
+    log("Repeated-cycle sender started.")
 
     try:
-        while not sender_stop.is_set():
+        cl = get_client()
+
+        if not cl:
+            log("Sender stopped: Instagram disconnected.")
+            return
+
+        while (
+            not sender_stop.is_set()
+            and sent < MAX_TOTAL_MESSAGES
+        ):
+
             cycle += 1
+
             queue = list(messages)
 
             if mode == "random":
@@ -242,19 +269,38 @@ def sender_worker(
             log(f"Starting cycle #{cycle}")
 
             for index, message in enumerate(queue, start=1):
+
                 if sender_stop.is_set():
                     break
 
-                # Simulation only: no Instagram message is sent.
-                simulated += 1
-                preview = message[:60]
+                if sent >= MAX_TOTAL_MESSAGES:
+                    break
 
-                log(
-                    f"Cycle {cycle}: Message {index}/{len(queue)} "
-                    f"simulated. Total: {simulated}. Preview: {preview}"
+                try:
+                    with client_lock:
+                        cl.direct_send(
+                            message,
+                            thread_ids=[thread_id]
+                        )
+
+                    sent += 1
+
+                    log(
+                        f"Cycle {cycle}: "
+                        f"Message {index}/{len(queue)} sent. "
+                        f"Total: {sent}/{MAX_TOTAL_MESSAGES}"
+                    )
+
+                except Exception as exc:
+                    log(f"Send failed: {exc}")
+                    sender_stop.set()
+                    break
+
+                delay = random.randint(
+                    min_delay,
+                    max_delay
                 )
 
-                delay = random.randint(min_delay, max_delay)
                 log(f"Waiting {delay} seconds.")
 
                 if sender_stop.wait(delay):
@@ -263,7 +309,13 @@ def sender_worker(
             if sender_stop.is_set():
                 break
 
-        log(f"Local cycle test stopped. Total simulated: {simulated}")
+        if sent >= MAX_TOTAL_MESSAGES:
+            log("Maximum message count reached.")
+
+        log(
+            f"Sender finished. "
+            f"Cycles: {cycle}, Total sent: {sent}"
+        )
 
     finally:
         with state_lock:
@@ -327,7 +379,6 @@ def api_login():
         })
 
     except Exception as exc:
-
         with client_lock:
             client = None
 
@@ -365,12 +416,11 @@ def api_logout():
 
 
 # -------------------------------
-# CONFIG
+# GET CONFIG
 # -------------------------------
 
 @app.get("/api/config")
 def api_get_config():
-
     with state_lock:
         return jsonify({
             "ok": True,
@@ -381,15 +431,16 @@ def api_get_config():
         })
 
 
+# -------------------------------
+# SAVE CONFIG
+# -------------------------------
+
 @app.post("/api/config")
 def api_save_config():
-
     data = request.get_json(silent=True) or {}
 
     try:
-        interval = int(
-            data.get("interval", 15)
-        )
+        interval = int(data.get("interval", 15))
 
         if not 1 <= interval <= 300:
             raise ValueError(
@@ -408,7 +459,6 @@ def api_save_config():
             state["interval"] = interval
 
         save_config()
-
         log("Group settings saved.")
 
         return jsonify({"ok": True})
@@ -426,7 +476,6 @@ def api_save_config():
 
 @app.post("/api/planner")
 def api_save_planner():
-
     data = request.get_json(silent=True) or {}
 
     messages = [
@@ -449,17 +498,10 @@ def api_save_planner():
         }), 400
 
     try:
-        min_delay = int(
-            data.get("min_delay", 6)
-        )
+        min_delay = int(data.get("min_delay", 6))
+        max_delay = int(data.get("max_delay", 7))
 
-        max_delay = int(
-            data.get("max_delay", 7)
-        )
-
-        if not (
-            1 <= min_delay <= max_delay <= 3600
-        ):
+        if not 1 <= min_delay <= max_delay <= 3600:
             raise ValueError(
                 "Delays must be 1–3600 seconds."
             )
@@ -474,9 +516,7 @@ def api_save_planner():
 
         save_config()
 
-        log(
-            f"Planner saved ({len(messages)} messages)."
-        )
+        log(f"Planner saved ({len(messages)} messages).")
 
         return jsonify({
             "ok": True,
@@ -536,18 +576,9 @@ def api_send_start():
             "error": "There are no messages."
         }), 400
 
-    mode = planner.get(
-        "message_type",
-        "sequential"
-    )
-
-    min_delay = int(
-        planner.get("min_delay", 6)
-    )
-
-    max_delay = int(
-        planner.get("max_delay", 7)
-    )
+    mode = planner.get("message_type", "sequential")
+    min_delay = int(planner.get("min_delay", 6))
+    max_delay = int(planner.get("max_delay", 7))
 
     with sender_lock:
 
@@ -588,16 +619,14 @@ def api_send_start():
 
 @app.post("/api/send/stop")
 def api_send_stop():
-
     stop_sender()
-
     log("Sender stop requested.")
 
     return jsonify({"ok": True})
 
 
 # -------------------------------
-# START GROUP MONITOR
+# START MONITOR
 # -------------------------------
 
 @app.post("/api/start")
@@ -611,10 +640,7 @@ def api_start():
         }), 400
 
     with state_lock:
-        if (
-            not state["thread_id"]
-            or not state["locked_name"]
-        ):
+        if not state["thread_id"] or not state["locked_name"]:
             return jsonify({
                 "ok": False,
                 "error": "Save group settings first."
@@ -644,14 +670,12 @@ def api_start():
 
 
 # -------------------------------
-# STOP GROUP MONITOR
+# STOP MONITOR
 # -------------------------------
 
 @app.post("/api/stop")
 def api_stop():
-
     stop_monitor()
-
     return jsonify({"ok": True})
 
 
@@ -661,7 +685,6 @@ def api_stop():
 
 @app.get("/api/state")
 def api_state():
-
     with state_lock:
         return jsonify({
             "ok": True,
@@ -679,7 +702,6 @@ def api_state():
 
 @app.post("/api/logs/clear")
 def api_clear_logs():
-
     with state_lock:
         state["logs"] = []
 
@@ -687,14 +709,14 @@ def api_clear_logs():
 
 
 # -------------------------------
-# LOAD CONFIG AND RUN
+# START APPLICATION
 # -------------------------------
 
 load_config()
 
 if __name__ == "__main__":
     app.run(
-        host="127.0.0.1",
-        port=5000,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000)),
         debug=False
     )
