@@ -8,22 +8,16 @@ import logging
 from pathlib import Path
 from datetime import datetime
 from flask import Flask, render_template, request, jsonify
-from instagrapi import Client
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 DATA_FILE = Path(os.environ.get("CONFIG_FILE", "config.json"))
 
-# Maximum messages per run
-MAX_TOTAL_MESSAGES = 100
-
 state_lock = threading.RLock()
-client_lock = threading.RLock()
 monitor_lock = threading.Lock()
 sender_lock = threading.Lock()
 
-client = None
 monitor_thread = None
 sender_thread = None
 
@@ -38,6 +32,7 @@ state = {
     "current_name": "—",
     "monitor_running": False,
     "sender_running": False,
+    "cycle": 0,
     "planner": {
         "messages": [],
         "message_type": "sequential",
@@ -99,30 +94,18 @@ def load_config():
             state["thread_id"] = str(
                 data.get("thread_id", "")
             )
-
             state["locked_name"] = str(
                 data.get("locked_name", "")
             )
-
             state["interval"] = int(
                 data.get("interval", 15)
             )
-
             state["planner"].update(
                 data.get("planner", {})
             )
 
     except Exception as exc:
         logging.exception("Config load failed: %s", exc)
-
-
-# -------------------------------
-# CLIENT
-# -------------------------------
-
-def get_client():
-    with client_lock:
-        return client
 
 
 # -------------------------------
@@ -164,102 +147,21 @@ def stop_sender():
 
 
 # -------------------------------
-# GROUP NAME MONITOR
+# CONTINUOUS CYCLE PREVIEW
 # -------------------------------
 
-def monitor_worker():
-    log("Group monitor started.")
-
-    try:
-        while not monitor_stop.is_set():
-
-            cl = get_client()
-
-            with state_lock:
-                thread_id = state["thread_id"].strip()
-                locked_name = state["locked_name"]
-
-                interval = max(
-                    5,
-                    min(300, int(state["interval"]))
-                )
-
-            if not cl:
-                log("Monitor stopped: Instagram disconnected.")
-                break
-
-            if not thread_id or not locked_name:
-                log("Configure group ID and locked name.")
-                break
-
-            try:
-                with client_lock:
-                    thread_info = cl.direct_thread(thread_id)
-
-                current = (
-                    getattr(thread_info, "thread_title", None)
-                    or ""
-                )
-
-                with state_lock:
-                    state["current_name"] = current or "—"
-
-                if current and current != locked_name:
-
-                    log(f"Group title changed: {current}")
-
-                    with client_lock:
-                        cl.direct_thread_update_title(
-                            thread_id,
-                            locked_name
-                        )
-
-                    log(f"Restored group title: {locked_name}")
-
-                else:
-                    log(f"Group title checked: {current or 'unnamed'}")
-
-            except Exception as exc:
-                log(f"Monitor error: {exc}")
-
-            monitor_stop.wait(interval)
-
-    finally:
-        with state_lock:
-            state["monitor_running"] = False
-
-        log("Group monitor stopped.")
-
-
-# -------------------------------
-# REPEATED CYCLE SENDER
-# -------------------------------
-
-def sender_worker(
-    messages,
-    mode,
-    min_delay,
-    max_delay,
-    thread_id
-):
-    sent = 0
+def sender_worker(messages, mode, min_delay, max_delay):
     cycle = 0
 
-    log("Repeated-cycle sender started.")
+    log("Continuous cycle preview started.")
 
     try:
-        cl = get_client()
-
-        if not cl:
-            log("Sender stopped: Instagram disconnected.")
-            return
-
-        while (
-            not sender_stop.is_set()
-            and sent < MAX_TOTAL_MESSAGES
-        ):
+        while not sender_stop.is_set():
 
             cycle += 1
+
+            with state_lock:
+                state["cycle"] = cycle
 
             queue = list(messages)
 
@@ -273,35 +175,18 @@ def sender_worker(
                 if sender_stop.is_set():
                     break
 
-                if sent >= MAX_TOTAL_MESSAGES:
-                    break
-
-                try:
-                    with client_lock:
-                        cl.direct_send(
-                            message,
-                            thread_ids=[thread_id]
-                        )
-
-                    sent += 1
-
-                    log(
-                        f"Cycle {cycle}: "
-                        f"Message {index}/{len(queue)} sent. "
-                        f"Total: {sent}/{MAX_TOTAL_MESSAGES}"
-                    )
-
-                except Exception as exc:
-                    log(f"Send failed: {exc}")
-                    sender_stop.set()
-                    break
+                log(
+                    f"Cycle {cycle}: "
+                    f"Message {index}/{len(queue)} "
+                    f"preview: {message[:80]}"
+                )
 
                 delay = random.randint(
                     min_delay,
                     max_delay
                 )
 
-                log(f"Waiting {delay} seconds.")
+                log(f"Next preview in {delay} seconds.")
 
                 if sender_stop.wait(delay):
                     break
@@ -309,17 +194,13 @@ def sender_worker(
             if sender_stop.is_set():
                 break
 
-        if sent >= MAX_TOTAL_MESSAGES:
-            log("Maximum message count reached.")
-
-        log(
-            f"Sender finished. "
-            f"Cycles: {cycle}, Total sent: {sent}"
-        )
+            log(f"Cycle #{cycle} completed.")
 
     finally:
         with state_lock:
             state["sender_running"] = False
+
+        log(f"Continuous preview stopped at cycle #{cycle}.")
 
 
 # -------------------------------
@@ -337,86 +218,7 @@ def health():
 
 
 # -------------------------------
-# LOGIN
-# -------------------------------
-
-@app.post("/api/login")
-def api_login():
-    global client
-
-    data = request.get_json(silent=True) or {}
-
-    session_id = str(
-        data.get("sessionid", "")
-    ).strip()
-
-    if not session_id:
-        return jsonify({
-            "ok": False,
-            "error": "Enter your session ID."
-        }), 400
-
-    stop_monitor()
-    stop_sender()
-
-    try:
-        new_client = Client()
-        new_client.login_by_sessionid(session_id)
-
-        username = new_client.username or "Connected"
-
-        with client_lock:
-            client = new_client
-
-        with state_lock:
-            state["account"] = username
-
-        log(f"Logged in as @{username}")
-
-        return jsonify({
-            "ok": True,
-            "account": username
-        })
-
-    except Exception as exc:
-        with client_lock:
-            client = None
-
-        with state_lock:
-            state["account"] = None
-
-        log(f"Login failed: {exc}")
-
-        return jsonify({
-            "ok": False,
-            "error": str(exc)
-        }), 400
-
-
-# -------------------------------
-# LOGOUT
-# -------------------------------
-
-@app.post("/api/logout")
-def api_logout():
-    global client
-
-    stop_monitor()
-    stop_sender()
-
-    with client_lock:
-        client = None
-
-    with state_lock:
-        state["account"] = None
-
-    log("Logged out.")
-
-    return jsonify({"ok": True})
-
-
-# -------------------------------
-# GET CONFIG
+# CONFIG
 # -------------------------------
 
 @app.get("/api/config")
@@ -431,10 +233,6 @@ def api_get_config():
         })
 
 
-# -------------------------------
-# SAVE CONFIG
-# -------------------------------
-
 @app.post("/api/config")
 def api_save_config():
     data = request.get_json(silent=True) or {}
@@ -443,9 +241,7 @@ def api_save_config():
         interval = int(data.get("interval", 15))
 
         if not 1 <= interval <= 300:
-            raise ValueError(
-                "Interval must be between 1 and 300."
-            )
+            raise ValueError("Interval must be 1–300.")
 
         with state_lock:
             state["thread_id"] = str(
@@ -459,7 +255,7 @@ def api_save_config():
             state["interval"] = interval
 
         save_config()
-        log("Group settings saved.")
+        log("Settings saved.")
 
         return jsonify({"ok": True})
 
@@ -486,10 +282,7 @@ def api_save_planner():
         if line.strip()
     ]
 
-    mode = data.get(
-        "message_type",
-        "sequential"
-    )
+    mode = data.get("message_type", "sequential")
 
     if mode not in ("random", "sequential"):
         return jsonify({
@@ -502,9 +295,7 @@ def api_save_planner():
         max_delay = int(data.get("max_delay", 7))
 
         if not 1 <= min_delay <= max_delay <= 3600:
-            raise ValueError(
-                "Delays must be 1–3600 seconds."
-            )
+            raise ValueError("Invalid delay range.")
 
         with state_lock:
             state["planner"] = {
@@ -515,8 +306,7 @@ def api_save_planner():
             }
 
         save_config()
-
-        log(f"Planner saved ({len(messages)} messages).")
+        log(f"Planner saved: {len(messages)} messages.")
 
         return jsonify({
             "ok": True,
@@ -531,76 +321,44 @@ def api_save_planner():
 
 
 # -------------------------------
-# START SENDER
+# START CONTINUOUS CYCLES
 # -------------------------------
 
 @app.post("/api/send/start")
 def api_send_start():
     global sender_thread
 
-    data = request.get_json(silent=True) or {}
-
-    supplied = data.get("messages")
-
-    if isinstance(supplied, list):
-        messages = [
-            str(item).strip()
-            for item in supplied
-            if str(item).strip()
-        ]
-    else:
-        with state_lock:
-            messages = list(
-                state["planner"]["messages"]
-            )
-
     with state_lock:
-        thread_id = state["thread_id"].strip()
         planner = dict(state["planner"])
-
-    if not get_client():
-        return jsonify({
-            "ok": False,
-            "error": "Log in first."
-        }), 400
-
-    if not thread_id:
-        return jsonify({
-            "ok": False,
-            "error": "Save a group thread ID first."
-        }), 400
+        messages = list(planner["messages"])
 
     if not messages:
         return jsonify({
             "ok": False,
-            "error": "There are no messages."
+            "error": "Add messages first."
         }), 400
-
-    mode = planner.get("message_type", "sequential")
-    min_delay = int(planner.get("min_delay", 6))
-    max_delay = int(planner.get("max_delay", 7))
 
     with sender_lock:
 
         if sender_thread and sender_thread.is_alive():
             return jsonify({
                 "ok": False,
-                "error": "Sender is already running."
+                "error": "Cycles are already running."
             }), 409
 
         sender_stop.clear()
 
         with state_lock:
             state["sender_running"] = True
+            state["cycle"] = 0
 
         sender_thread = threading.Thread(
             target=sender_worker,
             args=(
                 messages,
-                mode,
-                min_delay,
-                max_delay,
-                thread_id
+                planner["message_type"],
+                int(planner["min_delay"]),
+                int(planner["max_delay"])
             ),
             daemon=True
         )
@@ -609,73 +367,19 @@ def api_send_start():
 
     return jsonify({
         "ok": True,
-        "count": len(messages)
+        "message": "Continuous cycles started."
     })
 
 
 # -------------------------------
-# STOP SENDER
+# STOP CONTINUOUS CYCLES
 # -------------------------------
 
 @app.post("/api/send/stop")
 def api_send_stop():
     stop_sender()
-    log("Sender stop requested.")
+    log("Stop button pressed.")
 
-    return jsonify({"ok": True})
-
-
-# -------------------------------
-# START MONITOR
-# -------------------------------
-
-@app.post("/api/start")
-def api_start():
-    global monitor_thread
-
-    if not get_client():
-        return jsonify({
-            "ok": False,
-            "error": "Log in first."
-        }), 400
-
-    with state_lock:
-        if not state["thread_id"] or not state["locked_name"]:
-            return jsonify({
-                "ok": False,
-                "error": "Save group settings first."
-            }), 400
-
-    with monitor_lock:
-
-        if monitor_thread and monitor_thread.is_alive():
-            return jsonify({
-                "ok": False,
-                "error": "Monitor already running."
-            }), 409
-
-        monitor_stop.clear()
-
-        with state_lock:
-            state["monitor_running"] = True
-
-        monitor_thread = threading.Thread(
-            target=monitor_worker,
-            daemon=True
-        )
-
-        monitor_thread.start()
-
-    return jsonify({"ok": True})
-
-
-# -------------------------------
-# STOP MONITOR
-# -------------------------------
-
-@app.post("/api/stop")
-def api_stop():
-    stop_monitor()
     return jsonify({"ok": True})
 
 
@@ -692,6 +396,7 @@ def api_state():
             "current_name": state["current_name"],
             "monitor_running": state["monitor_running"],
             "sender_running": state["sender_running"],
+            "cycle": state["cycle"],
             "logs": list(state["logs"])
         })
 
